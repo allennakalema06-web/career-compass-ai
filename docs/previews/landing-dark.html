@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CareerCompass AI — Landing Page (Dark Theme)</title>
+<style>
+  :root {
+    --bg: #020617;
+    --surface: #0f172a;
+    --surface-hover: #1e293b;
+    --text: #f8fafc;
+    --text-secondary: #94a3b8;
+    --primary: #34d399;
+    --primary-hover: #4ade80;
+    --primary-light: #064e3b;
+    --accent: #10b981;
+    --border: #1e293b;
+    --danger: #f87171;
+    --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.5);
+    --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.5);
+    --radius: 0.75rem;
+    --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html { -webkit-tap-highlight-color: transparent; }
+  body {
+    font-family: var(--font-sans);
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.5;
+    min-height: 100vh;
+  }
+  a { color: inherit; text-decoration: none; }
+  button { font-family: inherit; cursor: pointer; border: none; background: none; }
+
+  .navbar {
+    position: sticky; top: 0; z-index: 50;
+    height: 4rem;
+    background: rgb(2 6 23 / 0.8);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 1.5rem;
+  }
+  .brand { display: flex; align-items: center; gap: 0.75rem; }
+  .brand-icon {
+    width: 2rem; height: 2rem;
+    background: var(--primary);
+    border-radius: 0.5rem;
+    display: flex; align-items: center; justify-content: center;
+    color: #020617; font-weight: 700; font-size: 1.125rem;
+  }
+  .brand-text { font-weight: 700; font-size: 1.25rem; letter-spacing: -0.025em; }
+  .nav-links { display: flex; gap: 1.5rem; align-items: center; }
+  .nav-links a {
+    font-size: 0.875rem; font-weight: 500; color: var(--text-secondary);
+    transition: color 0.15s;
+  }
+  .nav-links a:hover { color: var(--primary); }
+  .nav-actions { display: flex; gap: 0.5rem; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 0.5rem 1rem; border-radius: 0.5rem; font-size: 0.875rem;
+    font-weight: 500; transition: all 0.15s;
+  }
+  .btn-primary {
+    background: var(--primary); color: #020617;
+  }
+  .btn-primary:hover { background: var(--primary-hover); }
+  .btn-outline {
+    border: 1px solid var(--border); color: var(--text);
+    background: var(--surface);
+  }
+  .btn-outline:hover { background: var(--surface-hover); border-color: var(--text-secondary); }
+
+  .hero {
+    padding: 5rem 1.5rem 6rem;
+    max-width: 80rem; margin: 0 auto;
+    text-align: center;
+  }
+  .hero-eyebrow {
+    display: inline-flex; align-items: center; gap: 0.5rem;
+    padding: 0.375rem 0.75rem; border-radius: 9999px;
+    background: var(--primary-light); color: var(--primary);
+    font-size: 0.875rem; font-weight: 500; margin-bottom: 1.5rem;
+  }
+  .hero h1 {
+    font-size: 3rem; line-height: 1.1; font-weight: 800; letter-spacing: -0.025em;
+    margin-bottom: 1.5rem; max-width: 48rem; margin-left: auto; margin-right: auto;
+  }
+  .hero p {
+    font-size: 1.25rem; color: var(--text-secondary);
+    max-width: 42rem; margin: 0 auto 2.5rem; line-height: 1.75;
+  }
+  .hero-actions { display: flex; gap: 0.75rem; justify-content: center; flex-wrap: wrap; }
+
+  .features {
+    padding: 5rem 1.5rem; background: #020617;
+  }
+  .features h2 {
+    text-align: center; font-size: 2.25rem; font-weight: 800; letter-spacing: -0.025em;
+    margin-bottom: 1rem; color: var(--text);
+  }
+  .features-sub {
+    text-align: center; color: var(--text-secondary); margin-bottom: 3rem;
+  }
+  .feature-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 1.5rem; max-width: 72rem; margin: 0 auto;
+  }
+  .feature-card {
+    padding: 2rem; border: 1px solid var(--border);
+    border-radius: var(--radius); background: var(--surface);
+    transition: all 0.15s;
+  }
+  .feature-card:hover { border-color: var(--accent); transform: translateY(-2px); }
+  .feature-icon {
+    width: 2.5rem; height: 2.5rem; background: var(--primary-light);
+    color: var(--primary); border-radius: 0.5rem;
+    display: flex; align-items: center; justify-content: center;
+    margin-bottom: 1rem; font-size: 1.25rem;
+  }
+  .feature-card h3 { font-size: 1.125rem; font-weight: 700; margin-bottom: 0.5rem; color: var(--text); }
+  .feature-card p { font-size: 0.875rem; color: var(--text-secondary); line-height: 1.625; }
+
+  .footer {
+    border-top: 1px solid var(--border); background: #020617;
+    padding: 3rem 1.5rem 2rem; text-align: center;
+    color: var(--text-secondary); font-size: 0.875rem;
+  }
+
+  @media (max-width: 640px) {
+    .hero h1 { font-size: 2.25rem; }
+    .hero-actions { flex-direction: column; width: 100%; }
+    .hero-actions .btn { width: 100%; }
+  }
+</style>
+</head>
+<body>
+
+<nav class="navbar">
+  <div class="brand">
+    <div class="brand-icon">C</div>
+    <div class="brand-text">CareerCompass AI</div>
+  </div>
+  <div class="nav-links">
+    <a href="#">How it works</a>
+    <a href="#">Features</a>
+    <a href="#">Pricing</a>
+  </div>
+  <div class="nav-actions">
+    <button class="btn btn-outline">Log in</button>
+    <button class="btn btn-primary">Get started</button>
+  </div>
+</nav>
+
+<header class="hero">
+  <div class="hero-eyebrow"><span style="width:6px;height:6px;border-radius:50%;background:var(--primary);display:inline-block;"></span> Independent Sprint 3 Project</div>
+  <h1>Career guidance, powered by AI</h1>
+  <p>An independent AI agent that helps you explore careers, analyze job descriptions, identify skill gaps, and build personalised learning roadmaps — with you in control at every step.</p>
+  <div class="hero-actions">
+    <button class="btn btn-primary">Start chatting</button>
+    <button class="btn btn-outline">Explore features</button>
+  </div>
+</header>
+
+<section class="features">
+  <h2>What CareerCompass AI does</h2>
+  <p class="features-sub">Genuine agent behaviour with retrieval, tool use, and human-in-the-loop approval.</p>
+  <div class="feature-grid">
+    <div class="feature-card">
+      <div class="feature-icon">💬</div>
+      <h3>AI agent chat</h3>
+      <p>Talk to a genuine LangGraph agent that routes, retrieves knowledge, and drafts grounded career guidance.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">📄</div>
+      <h3>Job analysis</h3>
+      <p>Paste a job posting to extract responsibilities, requirements, skills, and suitability against your background.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">🗺️</div>
+      <h3>Learning roadmap</h3>
+      <p>Generate milestone-based plans tailored to your target role and weekly study hours.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">🛡️</div>
+      <h3>Human approval</h3>
+      <p>Every output requires your approve, revise, or reject decision before it's saved.</p>
+    </div>
+  </div>
+</section>
+
+<footer class="footer">
+  CareerCompass AI — Independent Sprint 3 project &middot; Human-in-the-loop approval &middot; Genuine agent behaviour
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,195 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --cc-bg: #f8fafc;
+  --cc-surface: #ffffff;
+  --cc-surface-hover: #f1f5f9;
+  --cc-text: #0f172a;
+  --cc-text-secondary: #475569;
+  --cc-primary: #047857;
+  --cc-primary-hover: #036a4e;
+  --cc-primary-light: #d1fae5;
+  --cc-accent: #10b981;
+  --cc-border: #e2e8f0;
+--cc-danger: #dc2626;
+--cc-danger-hover: #b91c1c;
+--cc-on-primary: #ffffff;
+  --cc-shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+  --cc-shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.1);
+  --cc-shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.1);
+  --cc-radius: 0.75rem;
+}
+
+.dark {
+  --cc-bg: #020617;
+  --cc-surface: #0f172a;
+  --cc-surface-hover: #1e293b;
+  --cc-text: #f8fafc;
+  --cc-text-secondary: #94a3b8;
+  --cc-primary: #34d399;
+  --cc-primary-hover: #4ade80;
+  --cc-primary-light: #064e3b;
+  --cc-accent: #10b981;
+  --cc-border: #1e293b;
+--cc-danger: #f87171;
+--cc-danger-hover: #fca5a5;
+--cc-on-primary: #020617;
+  --cc-shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.5);
+  --cc-shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.5);
+  --cc-shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.5);
+  --cc-radius: 0.75rem;
+}
+
+@layer base {
+  :root {
+    --brand: 34 197 94;
+  }
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    @apply min-h-screen bg-cc-bg text-cc-text transition-colors duration-200;
+    font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+      "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-feature-settings: normal;
+    font-variation-settings: normal;
+    line-height: 1.5;
+  }
+  h1, h2, h3, h4, h5, h6 {
+    @apply font-bold text-cc-text tracking-tight;
+  }
+  h1 { @apply text-2xl sm:text-3xl; }
+  h2 { @apply text-xl sm:text-2xl; }
+  h3 { @apply text-lg sm:text-xl; }
+  p { @apply text-cc-text; }
+  a {
+    @apply text-cc-primary hover:text-cc-primary-hover transition-colors;
+  }
+  :focus-visible {
+    outline: 3px solid var(--cc-primary);
+    outline-offset: 3px;
+  }
+  button, input, select, textarea {
+    font-family: inherit;
+  }
+  ::selection {
+    background: var(--cc-primary-light);
+    color: var(--cc-text);
+  }
+}
+
+@layer components {
+  .aurora-hero {
+    background:
+      radial-gradient(ellipse at 18% 8%, color-mix(in srgb, var(--cc-accent) 16%, transparent), transparent 45%),
+      radial-gradient(ellipse at 82% 18%, color-mix(in srgb, var(--cc-primary) 10%, transparent), transparent 42%);
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-transparent px-4 py-2 text-sm font-semibold transition-colors duration-200 disabled:opacity-50 disabled:pointer-events-none active:scale-[0.98];
+    /* Consistent focus ring for keyboard users */
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cc-primary focus-visible:ring-offset-2 focus-visible:ring-offset-cc-bg;
+  }
+  .btn-primary {
+    @apply bg-cc-primary hover:bg-cc-primary-hover active:bg-cc-primary-hover;
+    color: var(--cc-on-primary);
+  }
+  .btn-secondary {
+    @apply bg-cc-surface border-cc-border text-cc-text hover:bg-cc-surface-hover active:bg-cc-surface-hover;
+  }
+  .btn-outline {
+    @apply border-cc-border text-cc-text hover:bg-cc-surface-hover hover:border-cc-text-secondary active:bg-cc-surface-hover;
+  }
+  .btn-danger {
+    @apply bg-cc-danger text-white;
+  }
+  .btn-icon {
+    @apply h-10 w-10 rounded-xl border border-cc-border bg-cc-surface text-cc-text hover:bg-cc-surface-hover active:bg-cc-surface-hover flex items-center justify-center;
+  }
+  /* Icon button size variants for consistent touch targets */
+  .icon-btn-sm {
+    @apply h-10 w-10 min-h-10 min-w-10 rounded-xl border border-cc-border bg-cc-surface text-cc-text hover:bg-cc-surface-hover active:bg-cc-surface-hover flex items-center justify-center;
+  }
+  .icon-btn-md {
+    @apply h-11 w-11 min-h-11 min-w-11 rounded-xl border border-cc-border bg-cc-surface text-cc-text hover:bg-cc-surface-hover active:bg-cc-surface-hover flex items-center justify-center;
+  }
+  .icon-btn-lg {
+    @apply h-12 w-12 min-h-12 min-w-12 rounded-xl border border-cc-border bg-cc-surface text-cc-text hover:bg-cc-surface-hover active:bg-cc-surface-hover flex items-center justify-center;
+  }
+  /* Icon size variants */
+  .icon-xs { width: 14px; height: 14px; }
+  .icon-sm { width: 16px; height: 16px; }
+  .icon-md { width: 18px; height: 18px; }
+  .icon-lg { width: 20px; height: 20px; }
+  .icon-xl { width: 22px; height: 22px; }
+  .input {
+    @apply block w-full rounded-xl border border-cc-border bg-cc-surface px-3 py-2.5 text-sm text-cc-text shadow-sm transition-colors;
+    @apply focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cc-primary;
+  }
+  .input::placeholder {
+    color: var(--cc-text-secondary);
+    opacity: 0.8;
+  }
+  .card {
+    @apply rounded-2xl border border-cc-border bg-cc-surface p-5 shadow-sm transition-colors;
+  }
+  .table-wrap {
+    @apply overflow-x-auto;
+  }
+  .table-wrap table {
+    @apply w-full border-collapse text-left;
+  }
+  .table-wrap th {
+    @apply border-b border-cc-border px-5 py-3 text-xs font-semibold uppercase tracking-wider text-cc-text-secondary;
+  }
+  .status-badge {
+    @apply inline-flex items-center rounded-full px-2.5 py-1 text-xs font-semibold;
+  }
+  .status-approved {
+    background: var(--cc-primary-light);
+    color: var(--cc-primary);
+  }
+  .prose {
+    color: var(--cc-text);
+  }
+  .prose :where(strong, h1, h2, h3, h4) {
+    color: var(--cc-text);
+  }
+  .prose :where(p, li, blockquote) {
+    color: var(--cc-text-secondary);
+  }
+  .prose :where(code, pre) {
+    border-color: var(--cc-border);
+    background: var(--cc-surface-hover);
+    color: var(--cc-text);
+  }
+  .text-cc-on-primary .prose :where(p, li, blockquote, h1, h2, h3, h4, h5, h6) {
+    color: var(--cc-on-primary) !important;
+  }
+  .text-cc-text .prose :where(p, li, blockquote, h1, h2, h3, h4, h5, h6) {
+    color: var(--cc-text) !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+}
+
+.btn-danger:hover {
+  background-color: var(--cc-danger-hover);
+}
+.btn-danger:active {
+  background-color: var(--cc-danger-hover);
+}

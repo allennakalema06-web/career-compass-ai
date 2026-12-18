@@ -1,0 +1,59 @@
+# Python
+.venv/
+venv/
+ENV/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.pytest_temp/
+.pytest-tmp/
+backend/.pytest-tmp-run/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local data and secrets
+.env
+.env.*
+!.env.example
+.env.local
+*.sqlite3
+*.sqlite
+*.sqlite-*
+*.sqlite3-*
+*.db
+/data/
+!/backend/data/
+backend/data/*
+!backend/data/knowledge_base/
+backend/data/knowledge_base/*
+!backend/data/knowledge_base/*.md
+
+# Streamlit (defense-in-depth exclusion)
+.streamlit/secrets.toml
+
+# Node / frontend
+node_modules/
+dist/
+build/
+*.local
+.env.local
+.vite/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+/frontend/vite.config.js
+/frontend/vite.config.d.ts
+
+# IDE and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# OS
+*.log
