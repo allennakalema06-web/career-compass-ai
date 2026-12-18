@@ -70,3 +70,9 @@ export interface StreamEvent {
 export interface Theme {
   mode: "light" | "dark";
 }
+
+export interface UserSettings {
+  default_model: string;
+  temperature: number;
+  max_tokens: number;
+}

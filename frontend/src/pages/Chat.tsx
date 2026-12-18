@@ -192,7 +192,7 @@ const urlConversationId = searchParams.get("conversationId");
       const res: ChatResponse = await api.chat(
         text,
         conversationId || undefined,
-        localStorage.getItem("career-compass-model") || "gpt-4o-mini"
+        undefined
       );
       setConversationId(res.conversation_id);
       if (conversationTitle === "New Conversation") {
@@ -238,7 +238,7 @@ const urlConversationId = searchParams.get("conversationId");
     const controller = api.streamChat(
       text,
       conversationId || undefined,
-      localStorage.getItem("career-compass-model") || "gpt-4o-mini",
+      undefined,
       (event: StreamEvent) => {
         if (event.type === "token" && event.content) {
           fullText += event.content;

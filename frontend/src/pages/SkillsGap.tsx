@@ -22,7 +22,7 @@ export default function SkillsGap() {
       const res = await api.chat(
         msg,
         undefined,
-        localStorage.getItem("career-compass-model") || "gpt-4o-mini",
+        undefined,
         { name: "skills_gap", args: { target_role: targetRole, target_sector: sector, current_skills: currentSkills || undefined } },
       );
       setResult(res);

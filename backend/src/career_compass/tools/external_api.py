@@ -7,10 +7,9 @@ guidance when the network is unavailable.
 
 import json
 from typing import Any
-
-import httpx
 from urllib.parse import urlsplit
 
+import httpx
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from career_compass.config import settings

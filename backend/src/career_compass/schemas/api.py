@@ -1,6 +1,7 @@
 """Pydantic API contracts for the CareerCompass AI backend."""
 
 import json
+import math
 from datetime import datetime
 from typing import Any, Literal
 
@@ -131,3 +132,67 @@ class DashboardStats(BaseModel):
     conversations: int
     job_analyses: int
     roadmaps: int
+
+
+MIN_TEMPERATURE = 0.0
+MAX_TEMPERATURE = 2.0
+MIN_MAX_TOKENS = 1
+MAX_MAX_TOKENS = 8192
+
+
+class UserSettingsResponse(BaseModel):
+    default_model: str
+    temperature: float
+    max_tokens: int
+
+
+class UserSettingsUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    default_model: str | None = Field(default=None, max_length=64)
+    temperature: float | None = None
+    max_tokens: int | None = None
+
+    @field_validator("default_model")
+    @classmethod
+    def validate_default_model(cls, value: str | None) -> str:
+        if value is None or value not in ALLOWED_MODEL_IDS:
+            raise ValueError("Unsupported model identifier.")
+        return value
+
+    @field_validator("temperature", mode="before")
+    @classmethod
+    def validate_temperature(cls, value: Any) -> float:
+        if isinstance(value, bool) or value is None:
+            raise ValueError("Temperature must be a number between 0.0 and 2.0.")
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("Temperature must be a number between 0.0 and 2.0.") from exc
+        if not math.isfinite(numeric) or numeric < MIN_TEMPERATURE or numeric > MAX_TEMPERATURE:
+            raise ValueError("Temperature must be between 0.0 and 2.0.")
+        return numeric
+
+    @field_validator("max_tokens", mode="before")
+    @classmethod
+    def validate_max_tokens(cls, value: Any) -> int:
+        if isinstance(value, bool) or value is None or isinstance(value, float):
+            raise ValueError("Max tokens must be an integer between 1 and 8192.")
+        if isinstance(value, str):
+            stripped = value.strip()
+            if not stripped.isdigit():
+                raise ValueError("Max tokens must be an integer between 1 and 8192.")
+            numeric = int(stripped)
+        elif isinstance(value, int):
+            numeric = value
+        else:
+            raise TypeError("Max tokens must be an integer between 1 and 8192.")
+        if numeric < MIN_MAX_TOKENS or numeric > MAX_MAX_TOKENS:
+            raise ValueError("Max tokens must be between 1 and 8192.")
+        return numeric
+
+    @model_validator(mode="after")
+    def require_at_least_one_field(self):
+        if not self.model_fields_set:
+            raise ValueError("At least one setting must be provided.")
+        return self

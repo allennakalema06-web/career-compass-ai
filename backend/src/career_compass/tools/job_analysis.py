@@ -184,7 +184,12 @@ class JobAnalysisTool(CareerTool):
     def _has_live_key(self) -> bool:
         return _has_live_key()
 
-    def run(self, arguments: dict[str, Any], conversation_id: str | None = None) -> ToolResult:
+    def run(
+        self,
+        arguments: dict[str, Any],
+        conversation_id: str | None = None,
+        llm_config: dict[str, Any] | None = None,
+    ) -> ToolResult:
         try:
             parsed = JobAnalysisInput(**arguments)
         except Exception:  # noqa: BLE001
@@ -194,12 +199,22 @@ class JobAnalysisTool(CareerTool):
         background = parsed.user_background or parsed.candidate_profile or ""
         data = self._extract_deterministically(job_desc, parsed.target_sector, background)
         if self._has_live_key():
+            cfg = llm_config or {}
+            model_name = cfg.get("model") or settings.default_model
+            temperature = (
+                0 if cfg.get("temperature") is None else float(cfg["temperature"])
+            )
+            max_tokens = (
+                settings.default_max_tokens
+                if cfg.get("max_tokens") is None
+                else int(cfg["max_tokens"])
+            )
             try:
                 model = ChatOpenAI(
                     api_key=settings.openai_api_key,
-                    model=settings.default_model,
-                    temperature=0,
-                    max_tokens=settings.default_max_tokens,
+                    model=model_name,
+                    temperature=temperature,
+                    max_tokens=max_tokens,
                     timeout=settings.request_timeout_seconds,
                     max_retries=settings.max_retries,
                 )

@@ -99,7 +99,7 @@ export default function Roadmap() {
       const res = await api.chat(
         msg,
         undefined,
-        localStorage.getItem("career-compass-model") || "gpt-4o-mini",
+        undefined,
         {
           name: "roadmap",
           args: {

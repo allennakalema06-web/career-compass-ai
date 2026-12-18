@@ -16,6 +16,7 @@ from career_compass.auth import _password_hash, get_db
 from career_compass.db.models import Base, Conversation, Message, TokenUsageLog, ToolExecution, User
 from career_compass.memory import manager as memory_manager
 from career_compass.rate_limits import enforce_rate_limit
+from career_compass.tools.base import ToolResult
 
 
 class FakeModel:
@@ -226,7 +227,8 @@ def test_failed_chain_does_not_persist_assistant_message(client, monkeypatch):
     monkeypatch.setattr(
         RoadmapTool,
         "run",
-        lambda self, arguments, conversation_id=None: SimpleNamespace(
+        lambda self, arguments, conversation_id=None, server_context=None: ToolResult(
+            tool_name="generate_learning_roadmap",
             success=False,
             error="Roadmap unavailable",
             data={},
@@ -246,6 +248,40 @@ def test_failed_chain_does_not_persist_assistant_message(client, monkeypatch):
     )
     assert response.status_code == 422
     assert "roadmap unavailable" in response.json()["detail"].lower()
+
+    db = client.test_sessions()
+    assistant_count = db.query(Message).filter_by(role="assistant").count()
+    db.close()
+    assert assistant_count == 0
+
+
+def test_unexpected_tool_exception_is_sanitized_and_does_not_persist_assistant_message(
+    client, monkeypatch
+):
+    from career_compass.tools.roadmap import RoadmapTool
+
+    def _raise_internal_error(self, arguments, conversation_id=None, server_context=None):
+        raise RuntimeError("Internal sqlite failure at /srv/private/dummy_secrets.db")
+
+    monkeypatch.setattr(RoadmapTool, "run", _raise_internal_error)
+    response = client.post(
+        "/api/chat",
+        json={
+            "message": "Analyze this role and build a roadmap.",
+            "workflow": "job_analysis",
+            "workflow_args": {
+                "job_description": "Backend Developer requiring Python and SQL.",
+                "candidate_profile": "Python",
+                "generate_roadmap": True,
+            },
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"] == "The career tool could not complete this request."
+    body_lower = response.text.lower()
+    assert "internal sqlite failure" not in body_lower
+    assert "/srv/private" not in body_lower
+    assert "dummy_secrets.db" not in body_lower
 
     db = client.test_sessions()
     assistant_count = db.query(Message).filter_by(role="assistant").count()
@@ -781,6 +817,9 @@ def test_login_and_registration_have_ip_and_account_rate_limits(client, monkeypa
 
 
 def test_chat_and_stream_rate_limits_stop_model_calls(client, monkeypatch):
+    # Fixed-window buckets must both fall in the same minute; freeze the clock
+    # so a wall-clock boundary cannot make the second request appear allowed.
+    monkeypatch.setattr("career_compass.rate_limits.time.time", lambda: 1_700_000_030)
     monkeypatch.setattr(main.settings, "chat_requests_per_minute", 1)
     first = client.post("/api/chat", json={"message": "First request."})
     assert first.status_code == 200

@@ -14,13 +14,36 @@ export default function Settings() {
   const [temperature, setTemperature] = useState("0.2");
   const [maxTokens, setMaxTokens] = useState("2500");
   const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [deletePassword, setDeletePassword] = useState("");
   const [deleteConfirm, setDeleteConfirm] = useState("");
   const [deleting, setDeleting] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const [deleteSuccess, setDeleteSuccess] = useState(false);
+
+  const parseErrorMessage = (err: unknown, fallback: string): string => {
+    if (!(err instanceof Error) || !err.message) return fallback;
+    try {
+      const parsed = JSON.parse(err.message) as {
+        detail?: string | Array<{ msg?: string }>;
+      };
+      if (typeof parsed.detail === "string" && parsed.detail.trim()) {
+        return parsed.detail;
+      }
+      if (Array.isArray(parsed.detail) && parsed.detail.length > 0) {
+        const messages = parsed.detail
+          .map((item) => item?.msg)
+          .filter((msg): msg is string => Boolean(msg && msg.trim()));
+        if (messages.length > 0) return messages.join(" ");
+      }
+    } catch {
+      // Plain-text error message
+    }
+    return err.message;
+  };
 
   const handleDeleteAccount = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -28,46 +51,83 @@ export default function Settings() {
     setDeleteError(null);
     try {
       await api.deleteAccount(deletePassword);
-      localStorage.removeItem("career-compass-model");
       setDeleteSuccess(true);
       setTimeout(() => {
         window.location.href = "/";
       }, 1200);
     } catch (err: unknown) {
-      setDeleteError(err instanceof Error ? err.message : "Account deletion failed.");
+      setDeleteError(parseErrorMessage(err, "Account deletion failed."));
     } finally {
       setDeleting(false);
     }
   };
 
   useEffect(() => {
-    api.listModels()
-      .then((data: { models: Array<{ id: string; name: string; default: boolean }>; default: string }) => {
-        setModels(data.models);
-        setDefaultModel(data.default);
-        const saved = localStorage.getItem("career-compass-model");
-        if (saved && data.models.some((m: { id: string }) => m.id === saved)) {
-          setSelectedModel(saved);
-        } else {
-          setSelectedModel(data.default);
-        }
+    let active = true;
+    Promise.all([api.listModels(), api.getSettings()])
+      .then(([modelsData, userSettings]) => {
+        if (!active) return;
+        setModels(modelsData.models);
+        setDefaultModel(modelsData.default);
+        const validSavedModel = modelsData.models.some(
+          (m) => m.id === userSettings.default_model
+        )
+          ? userSettings.default_model
+          : modelsData.default;
+        setSelectedModel(validSavedModel);
+        setTemperature(String(userSettings.temperature));
+        setMaxTokens(String(userSettings.max_tokens));
       })
-      .catch((err: Error) => {
-        setError(err.message);
-        setSelectedModel(defaultModel);
+      .catch((err: unknown) => {
+        if (!active) return;
+        setError(parseErrorMessage(err, "Failed to load settings."));
       })
-      .finally(() => setLoading(false));
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleModelChange = (e: React.ChangeEvent<HTMLSelectElement>) => {
     setSelectedModel(e.target.value);
-    localStorage.setItem("career-compass-model", e.target.value);
+    setSaved(false);
+    setSaveError(null);
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSaved(true);
-    setTimeout(() => setSaved(false), 2000);
+    setSaved(false);
+    setSaveError(null);
+
+    const parsedTemperature = Number(temperature);
+    const parsedMaxTokens = Number(maxTokens);
+    if (temperature.trim() === "" || !Number.isFinite(parsedTemperature)) {
+      setSaveError("Temperature must be a valid number between 0.0 and 2.0.");
+      return;
+    }
+    if (maxTokens.trim() === "" || !Number.isInteger(parsedMaxTokens)) {
+      setSaveError("Max tokens must be a valid whole number between 1 and 8192.");
+      return;
+    }
+
+    setSaving(true);
+    try {
+      const updated = await api.updateSettings({
+        default_model: selectedModel,
+        temperature: parsedTemperature,
+        max_tokens: parsedMaxTokens,
+      });
+      setSelectedModel(updated.default_model);
+      setTemperature(String(updated.temperature));
+      setMaxTokens(String(updated.max_tokens));
+      setSaved(true);
+    } catch (err: unknown) {
+      setSaveError(parseErrorMessage(err, "Failed to save settings."));
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -82,7 +142,10 @@ export default function Settings() {
         </div>
 
         {error && (
-          <div className="mb-4 rounded-xl border-cc-danger/20 bg-cc-danger/10 p-4 text-cc-danger text-sm">
+          <div
+            role="alert"
+            className="mb-4 rounded-xl border-cc-danger/20 bg-cc-danger/10 p-4 text-cc-danger text-sm"
+          >
             {error}
           </div>
         )}
@@ -120,23 +183,34 @@ export default function Settings() {
         <div className="card">
           <h2 className="font-semibold text-cc-text mb-6">Developer configuration</h2>
           <p className="text-sm text-cc-text-secondary mb-6">
-            These settings are separate from the everyday user experience. They control the
-            underlying model used by the agent. Model selection is persisted in your browser
-            and sent with each chat request.
+            These settings control the model, temperature, and maximum token limit used
+            for your AI requests. Changes are validated and saved to your account.
           </p>
-          <form onSubmit={handleSave} className="space-y-4">
+          <form onSubmit={handleSave} noValidate className="space-y-4">
+            {saveError && (
+              <div
+                role="alert"
+                className="rounded-xl border-cc-danger/20 bg-cc-danger/10 p-3 text-cc-danger text-sm"
+              >
+                {saveError}
+              </div>
+            )}
             <div>
-              <label className="block text-sm font-medium text-cc-text-secondary mb-1">
+              <label
+                htmlFor="settings-default-model"
+                className="block text-sm font-medium text-cc-text-secondary mb-1"
+              >
                 Default model
               </label>
               {loading ? (
-                <span className="text-cc-text-secondary text-sm">Loading models…</span>
+                <span className="text-cc-text-secondary text-sm">Loading settings…</span>
               ) : (
                 <select
+                  id="settings-default-model"
                   className="input"
                   value={selectedModel}
                   onChange={handleModelChange}
-                  disabled={loading}
+                  disabled={loading || saving || models.length === 0}
                 >
                   {models.map((m) => (
                     <option key={m.id} value={m.id}>
@@ -147,39 +221,65 @@ export default function Settings() {
               )}
               <p className="text-xs text-cc-text-secondary mt-1">
                 Server default: <span className="font-mono">{defaultModel}</span>.{" "}
-                Selected: <span className="font-mono">{selectedModel}</span>
+                Selected: <span className="font-mono">{selectedModel || defaultModel}</span>
               </p>
             </div>
             <div>
-              <label className="block text-sm font-medium text-cc-text-secondary mb-1">
+              <label
+                htmlFor="settings-temperature"
+                className="block text-sm font-medium text-cc-text-secondary mb-1"
+              >
                 Temperature
               </label>
               <input
+                id="settings-temperature"
                 className="input"
                 type="number"
                 step="0.1"
                 min="0"
                 max="2"
                 value={temperature}
-                onChange={(e) => setTemperature(e.target.value)}
+                disabled={loading || saving}
+                onChange={(e) => {
+                  setTemperature(e.target.value);
+                  setSaved(false);
+                  setSaveError(null);
+                }}
               />
             </div>
             <div>
-              <label className="block text-sm font-medium text-cc-text-secondary mb-1">
+              <label
+                htmlFor="settings-max-tokens"
+                className="block text-sm font-medium text-cc-text-secondary mb-1"
+              >
                 Max tokens
               </label>
               <input
+                id="settings-max-tokens"
                 className="input"
                 type="number"
+                min="1"
+                max="8192"
                 value={maxTokens}
-                onChange={(e) => setMaxTokens(e.target.value)}
+                disabled={loading || saving}
+                onChange={(e) => {
+                  setMaxTokens(e.target.value);
+                  setSaved(false);
+                  setSaveError(null);
+                }}
               />
             </div>
-            <button type="submit" className="btn btn-primary">
-              Save settings
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={loading || saving || !selectedModel}
+            >
+              {saving ? "Saving…" : "Save settings"}
             </button>
             {saved && (
-              <span className="text-xs text-cc-primary mt-2 inline-block" role="status">Saved.</span>
+              <span className="text-xs text-cc-primary mt-2 ml-3 inline-block" role="status">
+                Saved.
+              </span>
             )}
           </form>
         </div>
@@ -249,8 +349,7 @@ export default function Settings() {
             <li>API keys are never stored in the UI or logged.</li>
             <li>All user input is screened for prompt-injection patterns.</li>
             <li>Agent outputs require your approval before being saved.</li>
-            <li>Conversation history is stored locally in SQLite.</li>
-            <li>Model preference is stored in your browser (localStorage).</li>
+            <li>Conversation history and AI settings are stored locally in SQLite.</li>
           </ul>
         </div>
       </div>

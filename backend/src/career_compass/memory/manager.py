@@ -12,6 +12,7 @@ from typing import Any
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from career_compass.config import settings
 from career_compass.db.models import (
     Conversation,
     ConversationThread,
@@ -19,6 +20,15 @@ from career_compass.db.models import (
     UserPreference,
 )
 from career_compass.db.session import SessionLocal, engine_for_path
+from career_compass.schemas.api import (
+    ALLOWED_MODEL_IDS,
+    MAX_MAX_TOKENS,
+    MAX_TEMPERATURE,
+    MIN_MAX_TOKENS,
+    MIN_TEMPERATURE,
+)
+
+AI_SETTINGS_PREFERENCE_KEY = "ai_settings"
 
 
 class MemoryManager:
@@ -96,8 +106,14 @@ class MemoryManager:
             .all()
         )
 
-    def get_preference(self, key: str) -> str | None:
-        row = self.db.query(UserPreference).filter(UserPreference.key == key).first()
+    def _preference_query(self, key: str, user_id: str | None = None):
+        query = self.db.query(UserPreference).filter(UserPreference.key == key)
+        if user_id is None:
+            return query.filter(UserPreference.user_id.is_(None))
+        return query.filter(UserPreference.user_id == user_id)
+
+    def get_preference(self, key: str, user_id: str | None = None) -> Any:
+        row = self._preference_query(key, user_id=user_id).first()
         if not row:
             return None
         try:
@@ -105,15 +121,79 @@ class MemoryManager:
         except json.JSONDecodeError:
             return row.value_json
 
-    def set_preference(self, key: str, value: Any) -> None:
-        row = self.db.query(UserPreference).filter(UserPreference.key == key).first()
+    def set_preference(self, key: str, value: Any, user_id: str | None = None) -> None:
+        row = self._preference_query(key, user_id=user_id).first()
         value_json = json.dumps(value)
         if row:
             row.value_json = value_json
         else:
-            row = UserPreference(key=key, value_json=value_json)
+            row = UserPreference(user_id=user_id, key=key, value_json=value_json)
             self.db.add(row)
         self.db.commit()
+
+    def get_stored_ai_settings(self, user_id: str) -> dict[str, Any] | None:
+        """Load persisted AI settings for an authenticated user, or None if unset."""
+        if not user_id:
+            raise ValueError("user_id is required")
+        raw = self.get_preference(AI_SETTINGS_PREFERENCE_KEY, user_id=user_id)
+        if not isinstance(raw, dict):
+            return None
+        model = raw.get("default_model")
+        if model not in ALLOWED_MODEL_IDS:
+            model = settings.default_model
+        temp = raw.get("temperature")
+        if (
+            isinstance(temp, bool)
+            or not isinstance(temp, (int, float))
+            or not (MIN_TEMPERATURE <= float(temp) <= MAX_TEMPERATURE)
+        ):
+            temp = settings.default_temperature
+        else:
+            temp = float(temp)
+        max_tokens = raw.get("max_tokens")
+        if (
+            isinstance(max_tokens, bool)
+            or not isinstance(max_tokens, int)
+            or max_tokens < MIN_MAX_TOKENS
+            or max_tokens > MAX_MAX_TOKENS
+        ):
+            max_tokens = settings.default_max_tokens
+        return {
+            "default_model": model,
+            "temperature": temp,
+            "max_tokens": max_tokens,
+        }
+
+    def get_ai_settings(self, user_id: str) -> dict[str, Any]:
+        """Return effective AI settings for an authenticated user with defaults."""
+        stored = self.get_stored_ai_settings(user_id)
+        if stored is not None:
+            return stored
+        return {
+            "default_model": settings.default_model,
+            "temperature": settings.default_temperature,
+            "max_tokens": settings.default_max_tokens,
+        }
+
+    def update_ai_settings(
+        self,
+        user_id: str,
+        *,
+        default_model: str | None = None,
+        temperature: float | None = None,
+        max_tokens: int | None = None,
+    ) -> dict[str, Any]:
+        """Persist validated AI settings scoped to the authenticated user."""
+        if not user_id:
+            raise ValueError("user_id is required")
+        current = self.get_ai_settings(user_id)
+        updated = {
+            "default_model": default_model if default_model is not None else current["default_model"],
+            "temperature": float(temperature) if temperature is not None else current["temperature"],
+            "max_tokens": int(max_tokens) if max_tokens is not None else current["max_tokens"],
+        }
+        self.set_preference(AI_SETTINGS_PREFERENCE_KEY, updated, user_id=user_id)
+        return updated
 
     def delete_conversation(self, conversation_id: str, user_id: str) -> bool:
         conv = self.get_conversation(conversation_id, user_id)

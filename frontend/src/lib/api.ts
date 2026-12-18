@@ -8,6 +8,7 @@ import type {
   TokenUsage,
   StreamEvent,
   DashboardStats,
+  UserSettings,
 } from "@/types";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "http://localhost:8001";
@@ -206,6 +207,14 @@ export const api = {
     request<{ models: Array<{ id: string; name: string; default: boolean }>; default: string }>(
       "/api/models"
     ),
+
+  getSettings: () => request<UserSettings>("/api/settings"),
+
+  updateSettings: (settings: Partial<UserSettings>) =>
+    request<UserSettings>("/api/settings", {
+      method: "PUT",
+      body: JSON.stringify(settings),
+    }),
 };
 
 // ---------------------------------------------------------------------------

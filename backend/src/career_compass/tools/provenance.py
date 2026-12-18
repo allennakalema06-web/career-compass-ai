@@ -9,7 +9,6 @@ from typing import Any
 import career_compass.db.session as db_session
 from career_compass.db.models import Base, RoadmapProvenanceRecord
 
-
 PROVENANCE_TTL_SECONDS = 15 * 60
 
 

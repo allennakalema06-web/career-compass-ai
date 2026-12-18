@@ -115,6 +115,60 @@ def initialize_schema(engine: Engine) -> None:
         ):
             connection.exec_driver_sql(index_sql)
 
+    _migrate_user_preferences(engine)
+
+
+def _migrate_user_preferences(engine: Engine) -> None:
+    """Add per-user ownership and (user_id, key) uniqueness to user_preferences.
+
+    Existing legacy rows without an owner are preserved with user_id = NULL and
+    are never exposed to or claimed by authenticated users.
+    """
+    inspector = inspect(engine)
+    if "user_preferences" not in inspector.get_table_names():
+        return
+
+    pref_columns = {column["name"] for column in inspector.get_columns("user_preferences")}
+    needs_rebuild = "user_id" not in pref_columns or "id" not in pref_columns
+
+    with engine.begin() as connection:
+        if needs_rebuild:
+            connection.exec_driver_sql("DROP TABLE IF EXISTS user_preferences_new")
+            connection.exec_driver_sql(
+                """
+                CREATE TABLE user_preferences_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    user_id VARCHAR,
+                    key VARCHAR NOT NULL,
+                    value_json TEXT NOT NULL,
+                    updated_at DATETIME,
+                    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+                    CONSTRAINT uq_user_preferences_user_key UNIQUE (user_id, key)
+                )
+                """
+            )
+            connection.exec_driver_sql(
+                """
+                INSERT INTO user_preferences_new (user_id, key, value_json, updated_at)
+                SELECT NULL, key, value_json, updated_at FROM user_preferences
+                """
+            )
+            connection.exec_driver_sql("DROP TABLE user_preferences")
+            connection.exec_driver_sql(
+                "ALTER TABLE user_preferences_new RENAME TO user_preferences"
+            )
+
+        connection.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_user_preferences_user_id ON user_preferences (user_id)"
+        )
+        connection.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_user_preferences_key ON user_preferences (key)"
+        )
+        connection.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS uq_user_preferences_user_key "
+            "ON user_preferences (user_id, key)"
+        )
+
 
 def _derive_conversation_title(first_message: str) -> str:
     """Derive a meaningful title from the first user message. No AI provider call."""

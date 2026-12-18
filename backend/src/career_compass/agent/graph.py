@@ -7,6 +7,7 @@ Nodes use conditional edges, an application-lifespan checkpointer for thread sta
 and an interrupt for human-in-the-loop approval before any output is finalised.
 """
 
+import inspect
 import json
 import re
 import threading
@@ -67,19 +68,46 @@ class RouteDecision(BaseModel):
     reasoning: str = Field(default="", max_length=500)
 
 
-def get_llm(model: str | None = None) -> ChatOpenAI:
-    """Create a ChatOpenAI instance for the given model, falling back to default."""
+def get_llm(
+    model: str | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+) -> ChatOpenAI:
+    """Create a ChatOpenAI instance for the given model and preferences."""
     if not _has_live_key():
         raise RuntimeError("OpenAI API key is not configured.")
     model_name = model or settings.default_model
+    resolved_temperature = (
+        settings.default_temperature if temperature is None else float(temperature)
+    )
+    resolved_max_tokens = (
+        settings.default_max_tokens if max_tokens is None else int(max_tokens)
+    )
     return ChatOpenAI(
         api_key=settings.openai_api_key or None,
         model=model_name,
-        temperature=settings.default_temperature,
-        max_tokens=settings.default_max_tokens,
+        temperature=resolved_temperature,
+        max_tokens=resolved_max_tokens,
         timeout=settings.request_timeout_seconds,
         max_retries=settings.max_retries,
     )
+
+
+def _llm_options_from_state(
+    state: AgentState,
+) -> tuple[str | None, float | None, int | None]:
+    prefs = state.get("user_preferences") or {}
+    model = state.get("model") or prefs.get("default_model")
+    return model, prefs.get("temperature"), prefs.get("max_tokens")
+
+
+def _resolve_llm(state: AgentState) -> Any:
+    model, temperature, max_tokens = _llm_options_from_state(state)
+    params = inspect.signature(get_llm).parameters
+    has_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
+    if has_kwargs or ("temperature" in params and "max_tokens" in params):
+        return get_llm(model, temperature=temperature, max_tokens=max_tokens)
+    return get_llm(model)
 
 
 def _redact_prompt_value(value: Any) -> Any:
@@ -368,7 +396,7 @@ def route_node(state: AgentState) -> AgentState:
         }
 
     try:
-        model = get_llm(state.get("model"))
+        model = _resolve_llm(state)
         if hasattr(model, "with_structured_output"):
             structured_model = model.with_structured_output(
                 RouteDecision,
@@ -392,12 +420,13 @@ def route_node(state: AgentState) -> AgentState:
         else:
             raise RuntimeError("The configured model provider does not support structured tool selection.")
 
+        effective_model, _, _ = _llm_options_from_state(state)
         _track_llm_usage(
             conversation_id,
             system_prompt + str(messages[-1].content),
             json.dumps(decision),
             "tool_routing",
-            state.get("model"),
+            effective_model,
         )
     except Exception as exc:  # noqa: BLE001
         return {
@@ -576,6 +605,29 @@ def tool_node(state: AgentState) -> AgentState:
                         "execution_id": str(state.get("workflow_id") or ""),
                     },
                 )
+            elif tool_name == "analyze_job_description":
+                model_pref, temp_pref, max_tokens_pref = _llm_options_from_state(state)
+                llm_config = {
+                    key: val
+                    for key, val in {
+                        "model": model_pref,
+                        "temperature": temp_pref,
+                        "max_tokens": max_tokens_pref,
+                    }.items()
+                    if val is not None
+                }
+                params = inspect.signature(tool.run).parameters
+                has_kwargs = any(
+                    p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()
+                )
+                if llm_config and (has_kwargs or "llm_config" in params):
+                    result = tool.run(
+                        tool_args,
+                        conversation_id=conversation_id,
+                        llm_config=llm_config,
+                    )
+                else:
+                    result = tool.run(tool_args, conversation_id=conversation_id)
             else:
                 result = tool.run(tool_args, conversation_id=conversation_id)
         except Exception:  # noqa: BLE001
@@ -724,15 +776,16 @@ def draft_node(state: AgentState) -> AgentState:
         }
 
     system_prompt, messages = _draft_messages(state)
+    effective_model, _, _ = _llm_options_from_state(state)
     try:
-        response = get_llm(state.get("model")).invoke(messages)
+        response = _resolve_llm(state).invoke(messages)
         text = response.content or "I wasn't able to generate a response."
     except Exception:  # noqa: BLE001
         return {**state, "error": "I could not generate a response. Please retry."}
     text = _validated_model_text(text, state)
     _track_llm_usage(
         state.get("conversation_id"), system_prompt + str(messages[-1].content),
-        text, "agent_chat", state.get("model"),
+        text, "agent_chat", effective_model,
     )
     return _pending_draft(state, text)
 
@@ -756,9 +809,10 @@ async def draft_node_stream(state: AgentState) -> AgentState:
         }
 
     system_prompt, messages = _draft_messages(state)
+    effective_model, _, _ = _llm_options_from_state(state)
     text = ""
     try:
-        async for chunk in get_llm(state.get("model")).astream(messages):
+        async for chunk in _resolve_llm(state).astream(messages):
             text += chunk.content or ""
     except Exception:  # noqa: BLE001
         return {**state, "error": "I could not generate a response. Please retry."}
@@ -767,7 +821,7 @@ async def draft_node_stream(state: AgentState) -> AgentState:
     text = _validated_model_text(text, state)
     _track_llm_usage(
         state.get("conversation_id"), system_prompt + str(messages[-1].content),
-        text, "agent_chat", state.get("model"),
+        text, "agent_chat", effective_model,
     )
     return _pending_draft(state, text)
 
@@ -788,9 +842,10 @@ async def stream_draft_tokens(
         return
 
     system_prompt, messages = _draft_messages(state)
+    effective_model, _, _ = _llm_options_from_state(state)
     full_text = ""
     try:
-        async for chunk in get_llm(state.get("model")).astream(messages):
+        async for chunk in _resolve_llm(state).astream(messages):
             content = chunk.content or ""
             if content:
                 full_text += content
@@ -807,7 +862,7 @@ async def stream_draft_tokens(
         system_prompt + str(messages[-1].content),
         full_text,
         "agent_chat",
-        state.get("model"),
+        effective_model,
     )
 
 

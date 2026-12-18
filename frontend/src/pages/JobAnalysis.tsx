@@ -82,7 +82,7 @@ export default function JobAnalysis() {
       const res = await api.chat(
         msg,
         undefined,
-        localStorage.getItem("career-compass-model") || "gpt-4o-mini",
+        undefined,
         { name: "job_analysis", args: { job_description: jobDescription, user_background: background || undefined } },
       );
       setResult(res);

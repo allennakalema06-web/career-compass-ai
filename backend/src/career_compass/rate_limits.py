@@ -178,11 +178,13 @@ def estimate_generation_tokens(
     workflow_args_json: str,
     recent_history: list[dict[str, str]],
     model_calls: int,
+    max_tokens: int | None = None,
 ) -> int:
     input_chars = len(message) + len(workflow_args_json)
     input_chars += sum(len(item.get("content", "")) for item in recent_history[-6:])
     # Character based estimates deliberately over-allocate budget. This is a
     # quota reservation, not a billing measurement; actual token usage remains
     # available through the existing usage logs.
-    per_attempt = (2 * (input_chars + 7_000)) + settings.default_max_tokens * model_calls
+    resolved_max_tokens = settings.default_max_tokens if max_tokens is None else max_tokens
+    per_attempt = (2 * (input_chars + 7_000)) + resolved_max_tokens * model_calls
     return max(1, per_attempt * (settings.max_retries + 1))

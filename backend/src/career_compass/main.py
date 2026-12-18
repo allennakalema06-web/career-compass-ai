@@ -43,6 +43,7 @@ from career_compass.db.models import (
     TokenUsageLog,
     ToolExecution,
     User,
+    UserPreference,
     UserSession,
 )
 from career_compass.db.session import SessionLocal, engine, get_db
@@ -60,6 +61,8 @@ from career_compass.schemas.api import (
     ConversationSummary,
     ConversationUpdate,
     DashboardStats,
+    UserSettingsResponse,
+    UserSettingsUpdate,
 )
 
 # ---------------------------------------------------------------------------
@@ -138,6 +141,7 @@ def _enforce_generation_limits(
     req: ChatRequest,
     history: list[dict[str, str]],
     scope: str,
+    max_tokens: int | None = None,
 ) -> None:
     if not agent_graph._has_live_key():
         raise HTTPException(
@@ -163,7 +167,9 @@ def _enforce_generation_limits(
     reserve_daily_usage(
         request,
         user.id,
-        estimate_generation_tokens(req.message, args_json, history, model_calls),
+        estimate_generation_tokens(
+            req.message, args_json, history, model_calls, max_tokens=max_tokens
+        ),
     )
 
 
@@ -283,7 +289,16 @@ async def chat(
             raise HTTPException(status_code=404, detail="Conversation not found")
         previous_messages = memory.get_messages(conversation_id, user.id) if conversation_id else []
         recent_history = [{"role": m.role, "content": m.content} for m in previous_messages[-6:]]
-        _enforce_generation_limits(request, user, req, recent_history, "chat")
+        saved_prefs = memory.get_stored_ai_settings(user.id)
+        effective_model = req.model or (saved_prefs["default_model"] if saved_prefs else None)
+        _enforce_generation_limits(
+            request,
+            user,
+            req,
+            recent_history,
+            "chat",
+            max_tokens=saved_prefs["max_tokens"] if saved_prefs else None,
+        )
         if not conversation_id:
             conversation_id = memory.create_conversation(
                 user.id,
@@ -304,7 +319,8 @@ async def chat(
                 for item in recent_history + [{"role": "user", "content": req.message}]
             ],
             "step_count": 0,
-            "model": req.model,
+            "model": effective_model,
+            "user_preferences": saved_prefs,
             "workflow": req.workflow,
             "workflow_args": req.workflow_args,
         }
@@ -384,13 +400,21 @@ async def stream_chat(
         raise HTTPException(status_code=404, detail="Conversation not found")
     previous_messages = memory.get_messages(incoming_conversation_id, user.id) if incoming_conversation_id else []
     recent_history = [{"role": m.role, "content": m.content} for m in previous_messages[-6:]]
+    saved_prefs = memory.get_stored_ai_settings(user.id)
+    effective_model = req.model or (saved_prefs["default_model"] if saved_prefs else None)
     args_json = json.dumps(req.workflow_args or {}, ensure_ascii=False, separators=(",", ":"))
     model_calls = 1 if req.workflow else 2
     try:
         reserve_daily_usage(
             request,
             user.id,
-            estimate_generation_tokens(req.message, args_json, recent_history, model_calls),
+            estimate_generation_tokens(
+                req.message,
+                args_json,
+                recent_history,
+                model_calls,
+                max_tokens=saved_prefs["max_tokens"] if saved_prefs else None,
+            ),
         )
     except Exception:
         memory.close()
@@ -422,7 +446,8 @@ async def stream_chat(
                 "user_message": req.message,
                 "messages": history,
                 "step_count": 0,
-                "model": req.model,
+                "model": effective_model,
+                "user_preferences": saved_prefs,
                 "workflow": req.workflow,
                 "workflow_args": req.workflow_args,
             }
@@ -615,6 +640,9 @@ async def delete_account(
         db.query(DailyUserUsage).filter(DailyUserUsage.user_id == user.id).delete(
             synchronize_session=False
         )
+        db.query(UserPreference).filter(UserPreference.user_id == user.id).delete(
+            synchronize_session=False
+        )
         db.query(UserSession).filter(UserSession.user_id == user.id).delete(
             synchronize_session=False
         )
@@ -678,6 +706,7 @@ async def approve(
                 args_json,
                 history[-6:],
                 model_calls=1,
+                max_tokens=(snapshot.values.get("user_preferences") or {}).get("max_tokens"),
             ),
         )
 
@@ -809,6 +838,39 @@ async def list_models(user: Annotated[User, Depends(get_current_user)]):
         for model_id in ALLOWED_MODEL_IDS
     ]
     return {"models": allowlist, "default": settings.default_model}
+
+
+@router.get("/api/settings", response_model=UserSettingsResponse)
+async def get_settings(
+    user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Retrieve the authenticated user's persisted AI settings."""
+    memory = MemoryManager(db=db)
+    try:
+        return UserSettingsResponse(**memory.get_ai_settings(user.id))
+    finally:
+        memory.close()
+
+
+@router.put("/api/settings", response_model=UserSettingsResponse)
+async def update_settings(
+    req: UserSettingsUpdate,
+    user: Annotated[User, Depends(require_authenticated_csrf)],
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Update the authenticated user's persisted AI settings."""
+    memory = MemoryManager(db=db)
+    try:
+        updated = memory.update_ai_settings(
+            user.id,
+            default_model=req.default_model,
+            temperature=req.temperature,
+            max_tokens=req.max_tokens,
+        )
+        return UserSettingsResponse(**updated)
+    finally:
+        memory.close()
 
 
 @router.get("/api/conversations/{conversation_id}/messages")
