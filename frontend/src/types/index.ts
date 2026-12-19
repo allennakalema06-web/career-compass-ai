@@ -21,6 +21,8 @@ export interface ToolCall {
   tool_name?: string;
   arguments?: Record<string, unknown>;
   result?: Record<string, unknown>;
+  status?: string;
+  error?: string;
 }
 
 export interface ChatResponse {

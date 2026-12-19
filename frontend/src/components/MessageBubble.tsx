@@ -12,6 +12,8 @@ import {
   MoreHorizontal,
   CheckCircle2,
   Volume2,
+  Code,
+  X,
 } from "lucide-react";
 
 interface MessageBubbleProps {
@@ -41,6 +43,7 @@ export function MessageBubble({
 }: MessageBubbleProps) {
   const [copied, setCopied] = useState(false);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [toolResultsOpen, setToolResultsOpen] = useState(false);
 
   const handleCopy = useCallback(() => {
     navigator.clipboard.writeText(message.content);
@@ -163,12 +166,15 @@ export function MessageBubble({
             )}
             {isAssistant && message.tool_calls?.length ? (
               <button
-                onClick={() => setActionsOpen(false)}
+                onClick={() => {
+                  setActionsOpen(false);
+                  setToolResultsOpen(!toolResultsOpen);
+                }}
                 className="w-full flex items-center gap-2 px-3 py-2 text-sm text-cc-text hover:bg-cc-surface-hover"
               >
                 <CheckCircle2 size={20} className="mr-1" /> View tool results
               </button>
-            ) : null}
+) : null}
             {!isUser && (
               <button
                 onClick={() => {
@@ -202,6 +208,68 @@ export function MessageBubble({
                 <Trash2 size={20} /> Delete conversation
               </button>
             )}
+          </div>
+        )}
+        {toolResultsOpen && message.tool_calls?.length && (
+          <div className="mt-2 rounded-xl border-cc-border bg-cc-surface p-3 text-cc-text">
+            <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-cc-text-secondary uppercase tracking-wider">
+                <Code size={14} /> Tool results
+              </div>
+              <button
+                onClick={() => setToolResultsOpen(false)}
+                className="p-1 rounded hover:bg-cc-surface-hover"
+                title="Close tool results"
+              >
+                <X size={16} />
+              </button>
+            </div>
+            {message.tool_calls.map((call, idx) => (
+              <div key={idx} className="mb-3 rounded border-cc-border bg-cc-surface-hover p-2 text-sm">
+                <div className="flex justify-between mb-1">
+                  <span className="font-medium text-cc-text-secondary">
+                    {call.tool_name ?? "Tool"}
+                  </span>
+                  <span
+                    className={`text-xs font-medium ${
+                      call.error ? "text-cc-danger" : "text-cc-accent"
+                    }`}
+                  >
+                    {call.error ? "Error" : call.status ?? "completed"}
+                  </span>
+                </div>
+                {call.arguments != null && Object.keys(call.arguments).length > 0 && (
+                  <div className="mb-1">
+                    <div className="text-[10px] text-cc-text-secondary mb-0.5">
+                      Input
+                    </div>
+                    <pre className="text-xs overflow-x-auto border border-cc-border bg-cc-surface p-1 rounded truncate">
+                      {JSON.stringify(call.arguments, null, 2)}
+                    </pre>
+                  </div>
+                )}
+                {call.error && (
+                  <div className="mb-1">
+                    <div className="text-[10px] text-cc-danger mb-0.5">
+                      Error
+                    </div>
+                    <pre className="text-xs text-cc-danger break-all">
+                      {String(call.error)}
+                    </pre>
+                  </div>
+                )}
+                {!call.error && call.result && (
+                  <div className="mb-1">
+                    <div className="text-[10px] text-cc-text-secondary mb-0.5">
+                      Output
+                    </div>
+                    <pre className="text-xs overflow-x-auto border border-cc-border bg-cc-surface p-1 rounded truncate">
+                      {JSON.stringify(call.result, null, 2)}
+                    </pre>
+                  </div>
+                )}
+              </div>
+            ))}
           </div>
         )}
       </div>

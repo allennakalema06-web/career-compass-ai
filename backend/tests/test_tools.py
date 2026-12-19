@@ -339,7 +339,7 @@ def test_roadmap_tool():
             "duration_weeks": 12,
         }
     )
-    assert result.success is True
+    assert result.success is False
     assert result.data["roadmap_status"] == "insufficient_evidence"
     assert result.data["phases"] == []
 
@@ -421,7 +421,7 @@ def test_roadmap_returns_insufficient_evidence_for_empty_gaps():
             "identified_gaps": [],
         }
     )
-    assert result.success is True
+    assert result.success is False
     assert result.data["roadmap_status"] == "insufficient_evidence"
     assert result.data["phases"] == []
     assert result.data["missing_information"]
@@ -569,7 +569,7 @@ def test_direct_fabricated_roadmap_requirements_return_insufficient_evidence():
             "identified_gaps": ["Quantum Computing"],
         }
     )
-    assert result.success is True
+    assert result.success is False
     assert result.data["roadmap_status"] == "insufficient_evidence"
     assert result.data["phases"] == []
 

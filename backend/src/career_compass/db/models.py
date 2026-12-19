@@ -55,13 +55,23 @@ class ToolExecution(Base):
     __tablename__ = "tool_executions"
 
     id = Column(String, primary_key=True, default=lambda: str(uuid4()))
-    conversation_id = Column(String, ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False)
+    conversation_id = Column(String, ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True)
+    message_id = Column(String, ForeignKey("messages.id", ondelete="SET NULL"), nullable=True, index=True)
+    workflow_id = Column(String, nullable=True, index=True)
+    execution_key = Column(String, nullable=True, index=True)
     tool_name = Column(String, nullable=False)
+    status = Column(String, nullable=False, default="completed")
     input_json = Column(Text, nullable=False)
     output_json = Column(Text, nullable=False)
+    error = Column(Text, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     conversation = relationship("Conversation", back_populates="tool_executions")
+
+    __table_args__ = (
+        UniqueConstraint("user_id", "execution_key", name="uq_tool_executions_user_execution_key"),
+    )
 
 
 class TokenUsageLog(Base):

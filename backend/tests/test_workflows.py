@@ -105,7 +105,13 @@ def get_snapshot(test_client, workflow_id):
         ),
         (
             "roadmap",
-            {"target_role": "Data analyst", "weekly_hours": 6, "duration_weeks": 8},
+            {
+                "job_description": "Data Analyst role requiring Python and SQL.",
+                "candidate_profile": "Python",
+                "target_role": "Data analyst",
+                "weekly_hours": 6,
+                "duration_weeks": 8,
+            },
             "generate_learning_roadmap",
             "phases",
         ),
@@ -387,7 +393,12 @@ def test_graph_pauses_then_revises_and_approves_same_checkpoint(client):
         json={
             "message": "Create a learning roadmap for becoming a data analyst.",
             "workflow": "roadmap",
-            "workflow_args": {"target_role": "data analyst", "weekly_hours": 10},
+            "workflow_args": {
+                "job_description": "Data Analyst role requiring Python and SQL.",
+                "candidate_profile": "Python",
+                "target_role": "data analyst",
+                "weekly_hours": 10,
+            },
         },
     )
     pending = started.json()
@@ -463,7 +474,12 @@ def test_workflow_ids_isolate_pending_requests_and_conversations(client):
         json={
             "message": "First career question.",
             "workflow": "roadmap",
-            "workflow_args": {"target_role": "developer", "weekly_hours": 10},
+            "workflow_args": {
+                "job_description": "Backend Developer role requiring Python and SQL.",
+                "candidate_profile": "Python",
+                "target_role": "developer",
+                "weekly_hours": 10,
+            },
         },
     ).json()
     second = client.post(
@@ -495,7 +511,12 @@ def test_streaming_pauses_in_shared_graph_and_resumes_for_approval(client):
         json={
             "message": "Create a learning roadmap.",
             "workflow": "roadmap",
-            "workflow_args": {"target_role": "developer", "weekly_hours": 10},
+            "workflow_args": {
+                "job_description": "Backend Developer role requiring Python and SQL.",
+                "candidate_profile": "Python",
+                "target_role": "developer",
+                "weekly_hours": 10,
+            },
         },
         headers={"Accept": "text/event-stream"},
     )
@@ -543,7 +564,12 @@ def test_pending_checkpoint_recovers_across_application_instances(workflow_envir
         started = first_app.post("/api/chat", json={
             "message": "Create a learning roadmap for becoming a data analyst.",
             "workflow": "roadmap",
-            "workflow_args": {"target_role": "data analyst", "weekly_hours": 10},
+            "workflow_args": {
+                "job_description": "Data Analyst role requiring Python and SQL.",
+                "candidate_profile": "Python",
+                "target_role": "data analyst",
+                "weekly_hours": 10,
+            },
         })
         assert started.status_code == 200
         pending = started.json()
@@ -729,7 +755,12 @@ def test_users_cannot_read_mutate_delete_or_resume_another_users_resources(clien
         json={
             "message": "Create a learning roadmap for becoming a data analyst.",
             "workflow": "roadmap",
-            "workflow_args": {"target_role": "data analyst", "weekly_hours": 10},
+            "workflow_args": {
+                "job_description": "Data Analyst role requiring Python and SQL.",
+                "candidate_profile": "Python",
+                "target_role": "data analyst",
+                "weekly_hours": 10,
+            },
         },
     ).json()
     conversation_id = pending["conversation_id"]
@@ -918,7 +949,12 @@ def test_revision_limit_and_daily_usage_quotas_block_additional_generation(clien
         json={
             "message": "Create a learning roadmap for becoming a data analyst.",
             "workflow": "roadmap",
-            "workflow_args": {"target_role": "data analyst", "weekly_hours": 10},
+            "workflow_args": {
+                "job_description": "Data Analyst role requiring Python and SQL.",
+                "candidate_profile": "Python",
+                "target_role": "data analyst",
+                "weekly_hours": 10,
+            },
         },
     ).json()
     first_revision = client.post(
@@ -1112,7 +1148,12 @@ def test_new_conversation_title_derived_from_first_message(client):
         json={
             "message": "Create a learning roadmap for becoming a data analyst.",
             "workflow": "roadmap",
-            "workflow_args": {"target_role": "data analyst", "weekly_hours": 10},
+            "workflow_args": {
+                "job_description": "Data Analyst role requiring Python and SQL.",
+                "candidate_profile": "Python",
+                "target_role": "data analyst",
+                "weekly_hours": 10,
+            },
         },
     )
     assert roadmap.status_code == 200, roadmap.text

@@ -124,7 +124,7 @@ def _claim_status(claim: str, advert: str) -> str:
             return "preferred"
         if re.search(r"\b(optional|if possible|nice if|plus)\b", sentence_norm):
             return "optional"
-        if re.search(r"\b(required|essential|must|mandatory|qualifies|qualification|degree)\b", sentence_norm):
+        if re.search(r"\b(required|essential|must|mandatory|qualifies|qualification|degree|requiring|requires|must have)\b", sentence_norm):
             return "required"
         return "ambiguous"
     return "unsupported"

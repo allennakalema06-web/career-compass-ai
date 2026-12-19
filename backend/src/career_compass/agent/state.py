@@ -27,6 +27,7 @@ class AgentState(TypedDict, total=False):
     tool_chain_index: int
     tool_chain_results: dict[str, dict[str, Any]] | None
     tool_chain_args: dict[str, dict[str, Any]] | None
+    tool_executions: list[dict[str, Any]]
     draft_output: dict[str, Any] | None
     approval_status: str | None  # "pending" | "approved" | "rejected" | "revised"
     revision_count: int

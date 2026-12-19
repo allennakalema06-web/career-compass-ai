@@ -61,9 +61,11 @@ from career_compass.schemas.api import (
     ConversationSummary,
     ConversationUpdate,
     DashboardStats,
+    ToolExecutionRecord,
     UserSettingsResponse,
     UserSettingsUpdate,
 )
+from career_compass.security.tool_output import sanitize_tool_payload
 
 # ---------------------------------------------------------------------------
 # App lifespan: initialise DB tables and the durable graph checkpointer
@@ -202,15 +204,60 @@ async def _run_graph(
     return result, False, None
 
 
+def _load_json_object(value: str | None) -> dict[str, Any]:
+    if not value:
+        return {}
+    try:
+        parsed = json.loads(value)
+    except (TypeError, ValueError):
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
 def _tool_calls(state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Build a safe, deduplicated tool-call summary from graph state."""
+    records = state.get("tool_executions")
+    if isinstance(records, list) and records:
+        calls: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        for record in records:
+            tool_name = str(record.get("tool_name") or "")
+            if not tool_name or tool_name in seen:
+                continue
+            seen.add(tool_name)
+            calls.append({
+                "tool_name": tool_name,
+                "status": record.get("status", "completed"),
+                "arguments": sanitize_tool_payload(record.get("input")),
+                "result": sanitize_tool_payload(record.get("output")),
+                "error": record.get("error"),
+            })
+        # Surface the tool matching the requested workflow first so the headline
+        # result is easy to locate; remaining tools follow execution order.
+        _WORKFLOW_TO_TOOL = {
+            "job_analysis": "analyze_job_description",
+            "skills_gap": "analyze_skills_gap",
+            "roadmap": "generate_learning_roadmap",
+        }
+        primary = _WORKFLOW_TO_TOOL.get(state.get("workflow"))
+        if primary and primary in {c["tool_name"] for c in calls}:
+            calls = [c for c in calls if c["tool_name"] == primary] + [
+                c for c in calls if c["tool_name"] != primary
+            ]
+        return calls
+
     chain_results = state.get("tool_chain_results")
     if isinstance(chain_results, dict) and chain_results:
         chain_args = state.get("tool_chain_args") or {}
         return [
             {
                 "tool_name": tool_name,
-                "arguments": chain_args.get(tool_name) or state.get("tool_args") or {},
-                "result": result,
+                "status": "completed",
+                "arguments": sanitize_tool_payload(
+                    chain_args.get(tool_name) or state.get("tool_args") or {}
+                ),
+                "result": sanitize_tool_payload(result),
+                "error": None,
             }
             for tool_name, result in chain_results.items()
         ]
@@ -218,8 +265,10 @@ def _tool_calls(state: dict[str, Any]) -> list[dict[str, Any]]:
         return []
     return [{
         "tool_name": state.get("tool_name"),
-        "arguments": state.get("tool_args") or {},
-        "result": state.get("tool_result") or {},
+        "status": "completed",
+        "arguments": sanitize_tool_payload(state.get("tool_args") or {}),
+        "result": sanitize_tool_payload(state.get("tool_result") or {}),
+        "error": None,
     }]
 
 
@@ -883,9 +932,59 @@ async def get_messages(
         if memory.get_conversation(conversation_id, user.id) is None:
             raise HTTPException(status_code=404, detail="Conversation not found")
         msgs = memory.get_messages(conversation_id, user.id)
+        tool_records = memory.get_tool_executions(conversation_id, user.id)
+        tools_by_message: dict[str, list[dict[str, Any]]] = {}
+        for record in tool_records:
+            if not record.message_id:
+                continue
+            tools_by_message.setdefault(record.message_id, []).append({
+                "tool_name": record.tool_name,
+                "status": record.status,
+                "arguments": sanitize_tool_payload(_load_json_object(record.input_json)),
+                "result": sanitize_tool_payload(_load_json_object(record.output_json)),
+                "error": record.error,
+            })
         return [
-            {"id": m.id, "role": m.role, "content": m.content, "created_at": m.created_at.isoformat() if m.created_at else None}
+            {
+                "id": m.id,
+                "role": m.role,
+                "content": m.content,
+                "created_at": m.created_at.isoformat() if m.created_at else None,
+                "tool_calls": tools_by_message.get(m.id, []),
+            }
             for m in msgs
+        ]
+    finally:
+        memory.close()
+
+
+@router.get(
+    "/api/conversations/{conversation_id}/tool-results",
+    response_model=list[ToolExecutionRecord],
+)
+async def get_tool_results(
+    conversation_id: str,
+    user: Annotated[User, Depends(get_current_user)],
+):
+    """Return the authenticated user's durable tool results for a conversation."""
+    memory = MemoryManager()
+    try:
+        if memory.get_conversation(conversation_id, user.id) is None:
+            raise HTTPException(status_code=404, detail="Conversation not found")
+        records = memory.get_tool_executions(conversation_id, user.id)
+        return [
+            ToolExecutionRecord(
+                id=record.id,
+                tool_name=record.tool_name,
+                status=record.status or "completed",
+                input=sanitize_tool_payload(_load_json_object(record.input_json)),
+                output=sanitize_tool_payload(_load_json_object(record.output_json)),
+                error=record.error,
+                message_id=record.message_id,
+                workflow_id=record.workflow_id,
+                created_at=record.created_at,
+            )
+            for record in records
         ]
     finally:
         memory.close()

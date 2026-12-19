@@ -26,6 +26,7 @@ from career_compass.db.session import SessionLocal
 from career_compass.memory.manager import MemoryManager
 from career_compass.schemas.api import validate_bounded_workflow_args
 from career_compass.security.guardrails import guardrails_manager
+from career_compass.security.tool_output import sanitize_tool_payload
 from career_compass.tools import TOOL_REGISTRY
 from career_compass.tools.external_api import ExternalAPIOutput
 from career_compass.tools.job_analysis import JobAnalysisOutput
@@ -239,27 +240,22 @@ def guard_node(state: AgentState) -> AgentState:
 
 
 def _requested_tool_chain(state: AgentState, route: str, tool_args: dict[str, Any]) -> list[str] | None:
-    if state.get("workflow") == "job_analysis":
-        args = state.get("workflow_args") or tool_args
-        if (
-            args.get("generate_roadmap") is True
-            or args.get("chain_skills_gap") is True
-            or args.get("candidate_profile")
-        ):
-            return [
-                "analyze_job_description",
-                "analyze_skills_gap",
-                "generate_learning_roadmap",
-            ]
-    if route == "job_analysis" and (
-        tool_args.get("generate_roadmap") is True
-        or tool_args.get("candidate_profile")
-    ):
+    """Return the server-owned chain required by an explicit guided request.
+
+    A roadmap is only ever issued from a full job-analysis -> skills-gap ->
+    roadmap chain. A skills-gap request can stop after validated job evidence.
+    """
+    if route != "job_analysis":
+        return None
+    args = state.get("workflow_args") or tool_args
+    if args.get("generate_roadmap") is True:
         return [
             "analyze_job_description",
             "analyze_skills_gap",
             "generate_learning_roadmap",
         ]
+    if args.get("chain_skills_gap") is True:
+        return ["analyze_job_description", "analyze_skills_gap"]
     return None
 
 
@@ -285,6 +281,52 @@ def route_node(state: AgentState) -> AgentState:
         if not tool_name:
             return {**state, "error": "Unsupported guided workflow."}
         tool_args = state.get("workflow_args") or {}
+
+        # A roadmap request is always expanded into the full evidence chain.
+        # Caller-supplied role/gaps remain untrusted; only upstream results can
+        # define them once the chain runs. A roadmap may also be resumed directly
+        # from an already-issued provenance token (the tool itself validates the
+        # token: single-use, unexpired, and bound to user/conversation/workflow).
+        if requested_workflow == "roadmap":
+            provenance_token = str(tool_args.get("provenance_token") or "").strip()
+            if provenance_token:
+                return {
+                    **state,
+                    "route": "roadmap",
+                    "tool_name": "generate_learning_roadmap",
+                    "tool_args": tool_args,
+                    "workflow_args": tool_args,
+                    "tool_chain": None,
+                    "tool_chain_index": 0,
+                    "tool_chain_results": {},
+                    "tool_chain_args": {},
+                }
+            job_description = str(tool_args.get("job_description") or "").strip()
+            if len(job_description) < 10:
+                return {
+                    **state,
+                    "error": "A roadmap needs a validated job description. Complete job analysis first.",
+                    "route": "blocked",
+                }
+            chained_args = dict(tool_args)
+            chained_args["job_description"] = job_description
+            chained_args["generate_roadmap"] = True
+            return {
+                **state,
+                "route": "job_analysis",
+                "tool_name": "analyze_job_description",
+                "tool_args": chained_args,
+                "workflow_args": chained_args,
+                "tool_chain": [
+                    "analyze_job_description",
+                    "analyze_skills_gap",
+                    "generate_learning_roadmap",
+                ],
+                "tool_chain_index": 0,
+                "tool_chain_results": {},
+                "tool_chain_args": {},
+            }
+
         tool_chain = _requested_tool_chain(state, requested_workflow, tool_args)
         return {
             **state,
@@ -498,7 +540,7 @@ def _derive_chained_tool_args(
             if isinstance(value, list):
                 requirements.extend(str(item) for item in value)
         return {
-            "target_role": str(job_result.get("job_title") or original.get("target_role") or "Target role"),
+            "target_role": str(job_result.get("job_title") or "Target role"),
             "target_sector": job_result.get("sector"),
             "current_skills": candidate_profile,
             "candidate_experience": original.get("candidate_experience"),
@@ -508,10 +550,16 @@ def _derive_chained_tool_args(
             "job_analysis": job_result,
         }
     if tool_name == "generate_learning_roadmap":
+        # Only validated upstream output may define the role and gaps. Caller
+        # supplied role information is never used when provenance is required.
         gaps = []
-        for key in ("critical_skill_gaps", "moderate_skill_gaps"):
+        for key in ("existing_competencies", "critical_skill_gaps", "moderate_skill_gaps"):
             for entry in skills_result.get(key, []) or []:
-                if isinstance(entry, dict) and entry.get("competency"):
+                if (
+                    isinstance(entry, dict)
+                    and entry.get("competency")
+                    and entry.get("gap_assessment") == "partial"
+                ):
                     gaps.append(str(entry["competency"]))
         job_requirements = []
         for key in ("essential_requirements", "required_skills", "technical_skills"):
@@ -527,8 +575,18 @@ def _derive_chained_tool_args(
             job_result,
             skills_result,
         )
-        return {
-            "target_role": str(job_result.get("job_title") or original.get("target_role") or "Target role"),
+        preference_fields = (
+            "experience_level",
+            "learning_preferences",
+            "resource_preference",
+            "learning_approach",
+            "career_objective",
+            "difficult_areas",
+            "target_company",
+            "additional_context",
+        )
+        roadmap_args: dict[str, Any] = {
+            "target_role": str(job_result.get("job_title") or "Target role"),
             "target_sector": job_result.get("sector"),
             "weekly_hours": int(original.get("weekly_hours") or 10),
             "duration_weeks": int(original.get("duration_weeks") or 12),
@@ -537,6 +595,10 @@ def _derive_chained_tool_args(
             "job_requirements": list(dict.fromkeys(job_requirements))[:100],
             "provenance_token": provenance_token,
         }
+        for field in preference_fields:
+            if original.get(field) is not None:
+                roadmap_args[field] = original[field]
+        return roadmap_args
     return {}
 
 
@@ -547,6 +609,36 @@ def tool_node(state: AgentState) -> AgentState:
     if state.get("step_count", 0) >= settings.max_graph_steps:
         return {**state, "error": "The workflow reached its configured step limit.", "route": "blocked"}
 
+    records: list[dict[str, Any]] = list(state.get("tool_executions") or [])
+    user_id = str(state.get("user_id") or "")
+    workflow_id = str(state.get("workflow_id") or "")
+
+    def record_execution(
+        tool_name: str,
+        status: str,
+        arguments: dict[str, Any],
+        output: dict[str, Any] | None,
+        error: str | None = None,
+    ) -> None:
+        execution_key = f"{user_id}:{workflow_id}:{tool_name}"
+        records[:] = [item for item in records if item.get("execution_key") != execution_key]
+        records.append({
+            "execution_key": execution_key,
+            "tool_name": tool_name,
+            "status": status,
+            "input": sanitize_tool_payload(arguments),
+            "output": sanitize_tool_payload(output or {}),
+            "error": sanitize_tool_payload({"error": error}).get("error") if error else None,
+        })
+
+    def blocked(message: str) -> AgentState:
+        return {
+            **state,
+            "error": message,
+            "route": "blocked",
+            "tool_executions": records,
+        }
+
     route = state.get("route")
     expected_tool = _ROUTE_TO_TOOL.get(route or "")
     selected_tool = state.get("tool_name")
@@ -554,13 +646,13 @@ def tool_node(state: AgentState) -> AgentState:
     chain = list(state.get("tool_chain") or [])
     if chain_requested:
         if len(chain) > 3 or any(name not in TOOL_REGISTRY for name in chain):
-            return {**state, "error": "The tool chain contains an unregistered or excessive operation.", "route": "blocked"}
+            return blocked("The tool chain contains an unregistered or excessive operation.")
         if len(set(chain)) != len(chain):
-            return {**state, "error": "Repeated tool execution is not allowed.", "route": "blocked"}
+            return blocked("Repeated tool execution is not allowed.")
     else:
         chain = [expected_tool] if expected_tool else []
         if not expected_tool or selected_tool != expected_tool:
-            return {**state, "error": "The selected career operation is not allowed.", "route": "blocked"}
+            return blocked("The selected career operation is not allowed.")
 
     conversation_id = state.get("conversation_id", "")
     chain_results = dict(state.get("tool_chain_results") or {})
@@ -569,40 +661,45 @@ def tool_node(state: AgentState) -> AgentState:
 
     for tool_name in chain:
         if tool_name not in TOOL_REGISTRY:
-            return {**state, "error": "The selected career operation is unavailable.", "route": "blocked"}
+            return blocked("The selected career operation is unavailable.")
         if len(chain_results) >= 3:
-            return {**state, "error": "The tool iteration limit was reached.", "route": "blocked"}
+            return blocked("The tool iteration limit was reached.")
 
+        tool = TOOL_REGISTRY[tool_name]
         if chain_requested:
-            tool_args = _derive_chained_tool_args(tool_name, state, chain_results)
+            derived_args = _derive_chained_tool_args(tool_name, state, chain_results)
+            # Guided chains carry roadmap preferences that are not job-analysis
+            # inputs. Keep only the fields the current tool accepts.
+            allowed_fields = set(tool.args_schema.model_fields)
+            tool_args = {
+                key: value for key, value in derived_args.items() if key in allowed_fields
+            }
         else:
-            tool_args = state.get("tool_args") or {}
-        if not tool_args and tool_name == selected_tool:
             tool_args = state.get("tool_args") or {}
 
         try:
             validate_bounded_workflow_args(tool_args)
-            tool = TOOL_REGISTRY[tool_name]
-            tool_args = tool.args_schema.model_validate(tool_args).model_dump(exclude_none=True)
+            validated_args = tool.args_schema.model_validate(tool_args).model_dump(exclude_none=True)
         except (TypeError, ValueError):
-            return {**state, "error": "The selected career tool request is invalid.", "route": "blocked"}
-        approval_args = dict(tool_args)
+            return blocked("The selected career tool request is invalid.")
+        approval_args = dict(validated_args)
         if tool_name == "generate_learning_roadmap":
             approval_args.pop("provenance_token", None)
         chain_args[tool_name] = approval_args
 
         if not _TOOL_EXECUTION_SLOTS.acquire(timeout=settings.tool_queue_wait_seconds):
-            return {**state, "error": "Career tools are busy. Please retry shortly."}
+            return blocked("Career tools are busy. Please retry shortly.")
+        result_error: str | None = None
         try:
             if tool_name == "generate_learning_roadmap":
                 result = tool.run(
-                    tool_args,
+                    validated_args,
                     conversation_id=conversation_id,
                     server_context={
-                        "user_id": str(state.get("user_id") or ""),
+                        "user_id": user_id,
                         "conversation_id": conversation_id,
-                        "workflow_id": str(state.get("workflow_id") or ""),
-                        "execution_id": str(state.get("workflow_id") or ""),
+                        "workflow_id": workflow_id,
+                        "execution_id": workflow_id,
                     },
                 )
             elif tool_name == "analyze_job_description":
@@ -622,24 +719,49 @@ def tool_node(state: AgentState) -> AgentState:
                 )
                 if llm_config and (has_kwargs or "llm_config" in params):
                     result = tool.run(
-                        tool_args,
+                        validated_args,
                         conversation_id=conversation_id,
                         llm_config=llm_config,
                     )
                 else:
-                    result = tool.run(tool_args, conversation_id=conversation_id)
+                    result = tool.run(validated_args, conversation_id=conversation_id)
             else:
-                result = tool.run(tool_args, conversation_id=conversation_id)
+                result = tool.run(validated_args, conversation_id=conversation_id)
         except Exception:  # noqa: BLE001
-            return {**state, "error": "The career tool could not complete this request.", "route": "blocked"}
+            result = None
+            result_error = "The career tool could not complete this request."
         finally:
             _TOOL_EXECUTION_SLOTS.release()
+
+        if result is None:
+            record_execution(tool_name, "failed", approval_args, {}, result_error)
+            return blocked(result_error or "The career tool could not complete this request.")
         if not result.success:
-            return {
-                **state,
-                "error": result.error or "The career tool could not complete this request.",
-                "route": "blocked",
-            }
+            # A roadmap that cannot be built from validated evidence is a
+            # legitimate negative outcome (insufficient_evidence), not a failure:
+            # surface it for human review instead of blocking the workflow.
+            if (
+                tool_name == "generate_learning_roadmap"
+                and isinstance(result.data, dict)
+                and result.data.get("roadmap_status") == "insufficient_evidence"
+            ):
+                current_result = result.data
+                chain_results[tool_name] = current_result
+                record_execution(tool_name, "completed", approval_args, current_result)
+                return {
+                    **state,
+                    "step_count": state.get("step_count", 0) + 1,
+                    "tool_name": tool_name,
+                    "tool_args": state.get("tool_args") or {},
+                    "tool_result": current_result,
+                    "tool_chain_index": len(chain),
+                    "tool_chain_results": chain_results,
+                    "tool_chain_args": chain_args,
+                    "tool_executions": records,
+                }
+            result_error = result.error or "The career tool could not complete this request."
+            record_execution(tool_name, "failed", approval_args, result.data or {}, result_error)
+            return blocked(result_error)
 
         try:
             if tool_name == "analyze_job_description":
@@ -654,12 +776,10 @@ def tool_node(state: AgentState) -> AgentState:
                 validated_output = ExternalAPIOutput.model_validate(result.data)
             else:
                 validated_output = result.data
-        except Exception as exc:  # noqa: BLE001
-            return {
-                **state,
-                "error": f"Career tool returned invalid structured output: {str(exc)[:200]}",
-                "route": "blocked",
-            }
+        except Exception:  # noqa: BLE001
+            output_error = "Career tool returned invalid structured output."
+            record_execution(tool_name, "failed", approval_args, result.data or {}, output_error)
+            return blocked(output_error)
 
         current_result = (
             validated_output.model_dump()
@@ -667,6 +787,7 @@ def tool_node(state: AgentState) -> AgentState:
             else validated_output
         )
         chain_results[tool_name] = current_result
+        record_execution(tool_name, "completed", approval_args, current_result)
 
     return {
         **state,
@@ -677,6 +798,7 @@ def tool_node(state: AgentState) -> AgentState:
         "tool_chain_index": len(chain),
         "tool_chain_results": chain_results,
         "tool_chain_args": chain_args,
+        "tool_executions": records,
     }
 
 
@@ -902,37 +1024,57 @@ def approval_node(state: AgentState) -> AgentState:
 
 
 def finalize_node(state: AgentState) -> AgentState:
-    """Persist the approved output and conversation messages."""
-    if state.get("error"):
-        return state
-
+    """Persist the approved output, messages, and durable tool executions."""
     conversation_id = state.get("conversation_id")
     draft = state.get("draft_output") or {}
     text = draft.get("text", "")
     status = state.get("approval_status")
     route = state.get("route", "chat")
+    records = list(state.get("tool_executions") or [])
 
-    # Persist assistant output when it was approved (guided workflows) or when
-    # no approval gate applies (ordinary chat and evidence-based RAG answers).
+    # Tool executions are persisted even when the workflow fails so a user can
+    # inspect what ran and why it stopped. Failures never become assistant text.
     should_persist = bool(
-        conversation_id
+        not state.get("error")
+        and conversation_id
         and text
         and (
             status == "approved"
             or route in ("chat", "rag", "clarify")
         )
     )
-    if should_persist:
-        memory = MemoryManager()
-        try:
-            memory.save_message(
+    if not records and not should_persist:
+        return state
+
+    memory = MemoryManager()
+    try:
+        message_id = None
+        if should_persist:
+            message_id = memory.save_message(
                 conversation_id,
                 "assistant",
                 text,
                 state.get("user_id", ""),
             )
-        finally:
-            memory.close()
+        for record in records:
+            memory.save_tool_execution(
+                user_id=str(state.get("user_id") or ""),
+                conversation_id=str(conversation_id or ""),
+                tool_name=str(record.get("tool_name") or ""),
+                status=str(record.get("status") or "completed"),
+                input_json=json.dumps(
+                    sanitize_tool_payload(record.get("input")), ensure_ascii=False
+                ),
+                output_json=json.dumps(
+                    sanitize_tool_payload(record.get("output")), ensure_ascii=False
+                ),
+                workflow_id=str(state.get("workflow_id") or ""),
+                message_id=message_id,
+                error=record.get("error"),
+                execution_key=record.get("execution_key"),
+            )
+    finally:
+        memory.close()
 
     return {
         **state,

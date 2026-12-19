@@ -113,9 +113,14 @@ class ConversationUpdate(BaseModel):
 
 
 class ToolExecutionRecord(BaseModel):
+    id: str
     tool_name: str
+    status: str
     input: dict[str, Any]
     output: dict[str, Any]
+    error: str | None = None
+    message_id: str | None = None
+    workflow_id: str | None = None
     created_at: datetime
 
 

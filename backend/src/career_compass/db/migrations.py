@@ -116,6 +116,50 @@ def initialize_schema(engine: Engine) -> None:
             connection.exec_driver_sql(index_sql)
 
     _migrate_user_preferences(engine)
+    _migrate_tool_executions(engine)
+
+
+
+
+def _migrate_tool_executions(engine: Engine) -> None:
+    """Add tool-result ownership/status columns without rewriting existing rows.
+
+    Every added column is nullable except ``status``, which receives a
+    ``completed`` default. Legacy records remain readable and are never
+    reassigned to an authenticated user.
+    """
+    inspector = inspect(engine)
+    if "tool_executions" not in inspector.get_table_names():
+        return
+
+    columns = {column["name"] for column in inspector.get_columns("tool_executions")}
+    additions = {
+        "user_id": "VARCHAR REFERENCES users(id) ON DELETE CASCADE",
+        "message_id": "VARCHAR REFERENCES messages(id) ON DELETE SET NULL",
+        "workflow_id": "VARCHAR",
+        "execution_key": "VARCHAR",
+        "status": "VARCHAR NOT NULL DEFAULT 'completed'",
+        "error": "VARCHAR",
+    }
+    with engine.begin() as connection:
+        for name, definition in additions.items():
+            if name not in columns:
+                connection.exec_driver_sql(
+                    f"ALTER TABLE tool_executions ADD COLUMN {name} {definition}"
+                )
+
+        for index_sql in (
+            "CREATE INDEX IF NOT EXISTS ix_tool_executions_conversation_id ON tool_executions (conversation_id)",
+            "CREATE INDEX IF NOT EXISTS ix_tool_executions_user_id ON tool_executions (user_id)",
+            "CREATE INDEX IF NOT EXISTS ix_tool_executions_message_id ON tool_executions (message_id)",
+            "CREATE INDEX IF NOT EXISTS ix_tool_executions_workflow_id ON tool_executions (workflow_id)",
+            "CREATE INDEX IF NOT EXISTS ix_tool_executions_execution_key ON tool_executions (execution_key)",
+            (
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_tool_executions_user_execution_key"
+                " ON tool_executions (user_id, execution_key) WHERE execution_key IS NOT NULL"
+            ),
+        ):
+            connection.exec_driver_sql(index_sql)
 
 
 def _migrate_user_preferences(engine: Engine) -> None:

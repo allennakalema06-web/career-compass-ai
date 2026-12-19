@@ -17,6 +17,7 @@ from career_compass.db.models import (
     Conversation,
     ConversationThread,
     Message,
+    ToolExecution,
     UserPreference,
 )
 from career_compass.db.session import SessionLocal, engine_for_path
@@ -103,6 +104,84 @@ class MemoryManager:
                 Conversation.user_id == user_id,
             )
             .order_by(Message.created_at.asc())
+            .all()
+        )
+
+    def save_tool_execution(
+        self,
+        *,
+        user_id: str,
+        conversation_id: str,
+        tool_name: str,
+        status: str,
+        input_json: str,
+        output_json: str,
+        workflow_id: str | None = None,
+        message_id: str | None = None,
+        error: str | None = None,
+        execution_key: str | None = None,
+    ) -> ToolExecution | None:
+        """Persist one tool execution once for a given user and workflow step.
+
+        The (user_id, execution_key) uniqueness constraint makes retries,
+        stream replays, and history restoration idempotent. Legacy rows without
+        an owner are never reclaimed by an authenticated user.
+        """
+        if not user_id:
+            return None
+        key = execution_key or f"{user_id}:{workflow_id or ''}:{tool_name}"
+        existing = (
+            self.db.query(ToolExecution)
+            .filter(
+                ToolExecution.user_id == user_id,
+                ToolExecution.execution_key == key,
+            )
+            .first()
+        )
+        if existing is not None:
+            return existing
+
+        record = ToolExecution(
+            user_id=user_id,
+            conversation_id=conversation_id,
+            message_id=message_id,
+            workflow_id=workflow_id,
+            execution_key=key,
+            tool_name=tool_name,
+            status=status,
+            input_json=input_json,
+            output_json=output_json,
+            error=error,
+        )
+        self.db.add(record)
+        try:
+            self.db.commit()
+            self.db.refresh(record)
+            return record
+        except IntegrityError:
+            self.db.rollback()
+            return (
+                self.db.query(ToolExecution)
+                .filter(
+                    ToolExecution.user_id == user_id,
+                    ToolExecution.execution_key == key,
+                )
+                .first()
+            )
+
+    def get_tool_executions(
+        self, conversation_id: str, user_id: str
+    ) -> list[ToolExecution]:
+        """Return only the authenticated user's durable tool executions."""
+        return (
+            self.db.query(ToolExecution)
+            .join(Conversation, ToolExecution.conversation_id == Conversation.id)
+            .filter(
+                ToolExecution.conversation_id == conversation_id,
+                ToolExecution.user_id == user_id,
+                Conversation.user_id == user_id,
+            )
+            .order_by(ToolExecution.created_at.asc(), ToolExecution.id.asc())
             .all()
         )
 
