@@ -6,6 +6,7 @@ from sqlalchemy import (
     Column,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Integer,
     String,
@@ -196,3 +197,181 @@ class DailyUserUsage(Base):
     usage_date = Column(Date, primary_key=True)
     request_count = Column(Integer, nullable=False, default=0)
     estimated_tokens = Column(Integer, nullable=False, default=0)
+
+
+# ---------------------------------------------------------------------------
+# Structured global occupational knowledge base.
+#
+# These tables hold the authoritative occupational / skills / education
+# reference data (ISCO-08, ESCO, O*NET, ISCED, ILOSTAT, World Bank) that the
+# RAG layer and career tools can join against.  Source identifiers and original
+# classification codes are preserved verbatim; mappings between classifications
+# are many-to-many and marked with an evidence level so uncertain equivalences
+# are never presented as exact.
+# ---------------------------------------------------------------------------
+
+
+class DatasetVersion(Base):
+    """A snapshot of one external data source (publication, version, licence)."""
+
+    __tablename__ = "dataset_versions"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid4()))
+    source_organization = Column(String, nullable=False, index=True)  # ILO, EC, USDOL, UNESCO, World Bank
+    dataset_name = Column(String, nullable=False)                     # ISCO-08, ESCO, O*NET, ISCED, ILOSTAT, GJID
+    version = Column(String, nullable=False)                          # e.g. "2008", "31.1", "2024"
+    publication_date = Column(Date, nullable=True)
+    license = Column(String, nullable=False)
+    attribution = Column(Text, nullable=True)
+    source_url = Column(String, nullable=True)
+    checksum = Column(String, nullable=True)                          # SHA-256 of the source payload
+    row_count = Column(Integer, nullable=True, default=0)
+    retrieved_at = Column(DateTime(timezone=True), server_default=func.now())
+    status = Column(String, nullable=False, default="ingested")       # ingested | stale | failed
+
+    occupations = relationship("Occupation", back_populates="dataset_version")
+    skills = relationship("Skill", back_populates="dataset_version")
+    qualifications = relationship("Qualification", back_populates="dataset_version")
+
+
+class Occupation(Base):
+    """One occupation, keyed by its original classification codes."""
+
+    __tablename__ = "occupations"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid4()))
+    isco_code = Column(String, nullable=True, index=True)             # ISCO-08 4-digit code
+    esco_code = Column(String, nullable=True, index=True)             # ESCO occupation URI code
+    onet_code = Column(String, nullable=True, index=True)             # O*NET SOC code
+    title = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
+    major_group = Column(String, nullable=True, index=True)
+    submajor_group = Column(String, nullable=True)
+    minor_group = Column(String, nullable=True)
+    unit_group = Column(String, nullable=True)
+    sector = Column(String, nullable=True, index=True)                # broad occupational sector
+    country_coverage = Column(String, nullable=True, index=True)      # "global" or ISO-3166 alpha-3
+    is_regulated = Column(Integer, nullable=False, default=0)         # 0/1 boolean
+    license_required = Column(Text, nullable=True)
+    dataset_version_id = Column(String, ForeignKey("dataset_versions.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    dataset_version = relationship("DatasetVersion", back_populates="occupations")
+    skill_links = relationship("OccupationSkill", back_populates="occupation", cascade="all, delete-orphan")
+    country_mappings = relationship("OccupationCountryMapping", back_populates="occupation", cascade="all, delete-orphan")
+
+    __table_args__ = (
+        UniqueConstraint("isco_code", "esco_code", "onet_code", name="uq_occupation_codes"),
+    )
+
+
+class Skill(Base):
+    """One skill / competency / knowledge area."""
+
+    __tablename__ = "skills"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid4()))
+    esco_skill_code = Column(String, nullable=True, index=True)
+    onet_skill_code = Column(String, nullable=True, index=True)
+    title = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
+    skill_type = Column(String, nullable=False, index=True)           # knowledge | skill | ability | interest
+    dataset_version_id = Column(String, ForeignKey("dataset_versions.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    dataset_version = relationship("DatasetVersion", back_populates="skills")
+    occupation_links = relationship("OccupationSkill", back_populates="skill", cascade="all, delete-orphan")
+    aliases = relationship("SkillAlias", back_populates="skill", cascade="all, delete-orphan")
+
+
+class OccupationSkill(Base):
+    """Many-to-many occupation <-> skill relationship with evidence."""
+
+    __tablename__ = "occupation_skills"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid4()))
+    occupation_id = Column(String, ForeignKey("occupations.id", ondelete="CASCADE"), nullable=False, index=True)
+    skill_id = Column(String, ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True)
+    relationship_type = Column(String, nullable=False, index=True)    # essential | optional | related
+    evidence_level = Column(String, nullable=False, default="mapped") # verified | mapped | inferred
+    source = Column(String, nullable=True)                            # which classification provided the link
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    occupation = relationship("Occupation", back_populates="skill_links")
+    skill = relationship("Skill", back_populates="occupation_links")
+
+    __table_args__ = (
+        UniqueConstraint("occupation_id", "skill_id", name="uq_occupation_skill"),
+    )
+
+
+class SkillAlias(Base):
+    """Alternative / local names for a skill (supports keyword matching)."""
+
+    __tablename__ = "skill_aliases"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid4()))
+    skill_id = Column(String, ForeignKey("skills.id", ondelete="CASCADE"), nullable=False, index=True)
+    alias = Column(String, nullable=False, index=True)
+    locale = Column(String, nullable=True, default="en")              # language / locale of the alias
+
+    skill = relationship("Skill", back_populates="aliases")
+
+    __table_args__ = (
+        UniqueConstraint("skill_id", "alias", "locale", name="uq_skill_alias"),
+    )
+
+
+class Qualification(Base):
+    """Education / qualification classification (ISCED-aligned)."""
+
+    __tablename__ = "qualifications"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid4()))
+    isced_code = Column(String, nullable=True, index=True)            # ISCED 2011 code
+    title = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
+    level = Column(String, nullable=True, index=True)                 # broad ISCED level
+    dataset_version_id = Column(String, ForeignKey("dataset_versions.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    dataset_version = relationship("DatasetVersion", back_populates="qualifications")
+
+
+class OccupationCountryMapping(Base):
+    """Country-specific localisation of an occupation (title, code, demand)."""
+
+    __tablename__ = "occupation_country_mappings"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid4()))
+    occupation_id = Column(String, ForeignKey("occupations.id", ondelete="CASCADE"), nullable=False, index=True)
+    country_code = Column(String, nullable=False, index=True)         # ISO-3166 alpha-3
+    local_title = Column(String, nullable=True)
+    local_code = Column(String, nullable=True)                        # national occupation code
+    source = Column(String, nullable=True)                            # national statistical office, etc.
+    demand_level = Column(String, nullable=True)                      # high | medium | low | unknown
+    salary_median_usd = Column(Float, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    occupation = relationship("Occupation", back_populates="country_mappings")
+
+    __table_args__ = (
+        UniqueConstraint("occupation_id", "country_code", name="uq_occupation_country"),
+    )
+
+
+class LabourMarketIndicator(Base):
+    """Country-level labour-market statistic (ILOSTAT / World Bank)."""
+
+    __tablename__ = "labour_market_indicators"
+
+    id = Column(String, primary_key=True, default=lambda: str(uuid4()))
+    country_code = Column(String, nullable=False, index=True)         # ISO-3166 alpha-3
+    indicator_name = Column(String, nullable=False, index=True)
+    value = Column(Float, nullable=False)
+    year = Column(Integer, nullable=True, index=True)
+    source = Column(String, nullable=True)                            # ILOSTAT | World Bank GJID
+    dataset_version_id = Column(String, ForeignKey("dataset_versions.id", ondelete="SET NULL"), nullable=True, index=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())

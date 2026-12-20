@@ -72,6 +72,12 @@ class Settings(BaseSettings):
     chunk_size: int = 800
     chunk_overlap: int = 150
     retrieval_top_k: int = 4
+    # Maximum L2 distance for a semantic result to be considered relevant.
+    # sentence-transformers all-MiniLM-L6-v2 via ChromaDB L2: lower is more
+    # similar.  Results above this threshold are treated as "no relevant
+    # evidence" so the system can honestly acknowledge gaps instead of
+    # surfacing the nearest unrelated match.
+    retrieval_relevance_threshold: float = 1.3
 
 
 settings = Settings()

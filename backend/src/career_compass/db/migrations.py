@@ -117,6 +117,7 @@ def initialize_schema(engine: Engine) -> None:
 
     _migrate_user_preferences(engine)
     _migrate_tool_executions(engine)
+    _initialize_knowledge_schema(engine)
 
 
 
@@ -253,3 +254,161 @@ def _backfill_conversation_titles(engine: Engine) -> None:
             db.commit()
     finally:
         db.close()
+
+
+def _initialize_knowledge_schema(engine: Engine) -> None:
+    """Create the structured occupational knowledge tables (idempotent).
+
+    These tables are owned by the application and created alongside the existing
+    schema via ``Base.metadata.create_all``; this explicit step documents the
+    intended DDL and is a no-op when the tables already exist.  No data is
+    loaded here -- dataset ingestion is a separate, opt-in operation.
+    """
+    ddl_statements = (
+        """
+        CREATE TABLE IF NOT EXISTS dataset_versions (
+            id VARCHAR PRIMARY KEY,
+            source_organization VARCHAR NOT NULL,
+            dataset_name VARCHAR NOT NULL,
+            version VARCHAR NOT NULL,
+            publication_date DATE,
+            license VARCHAR NOT NULL,
+            attribution TEXT,
+            source_url VARCHAR,
+            checksum VARCHAR,
+            row_count INTEGER DEFAULT 0,
+            retrieved_at DATETIME,
+            status VARCHAR DEFAULT 'ingested'
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS occupations (
+            id VARCHAR PRIMARY KEY,
+            isco_code VARCHAR,
+            esco_code VARCHAR,
+            onet_code VARCHAR,
+            title VARCHAR NOT NULL,
+            description TEXT,
+            major_group VARCHAR,
+            submajor_group VARCHAR,
+            minor_group VARCHAR,
+            unit_group VARCHAR,
+            sector VARCHAR,
+            country_coverage VARCHAR,
+            is_regulated INTEGER NOT NULL DEFAULT 0,
+            license_required TEXT,
+            dataset_version_id VARCHAR,
+            created_at DATETIME,
+            updated_at DATETIME,
+            FOREIGN KEY (dataset_version_id) REFERENCES dataset_versions(id) ON DELETE SET NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS skills (
+            id VARCHAR PRIMARY KEY,
+            esco_skill_code VARCHAR,
+            onet_skill_code VARCHAR,
+            title VARCHAR NOT NULL,
+            description TEXT,
+            skill_type VARCHAR NOT NULL,
+            dataset_version_id VARCHAR,
+            created_at DATETIME,
+            updated_at DATETIME,
+            FOREIGN KEY (dataset_version_id) REFERENCES dataset_versions(id) ON DELETE SET NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS occupation_skills (
+            id VARCHAR PRIMARY KEY,
+            occupation_id VARCHAR NOT NULL,
+            skill_id VARCHAR NOT NULL,
+            relationship_type VARCHAR NOT NULL,
+            evidence_level VARCHAR NOT NULL DEFAULT 'mapped',
+            source VARCHAR,
+            created_at DATETIME,
+            FOREIGN KEY (occupation_id) REFERENCES occupations(id) ON DELETE CASCADE,
+            FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE CASCADE
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS skill_aliases (
+            id VARCHAR PRIMARY KEY,
+            skill_id VARCHAR NOT NULL,
+            alias VARCHAR NOT NULL,
+            locale VARCHAR DEFAULT 'en',
+            created_at DATETIME,
+            FOREIGN KEY (skill_id) REFERENCES skills(id) ON DELETE CASCADE
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS qualifications (
+            id VARCHAR PRIMARY KEY,
+            isced_code VARCHAR,
+            title VARCHAR NOT NULL,
+            description TEXT,
+            level VARCHAR,
+            dataset_version_id VARCHAR,
+            created_at DATETIME,
+            FOREIGN KEY (dataset_version_id) REFERENCES dataset_versions(id) ON DELETE SET NULL
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS occupation_country_mappings (
+            id VARCHAR PRIMARY KEY,
+            occupation_id VARCHAR NOT NULL,
+            country_code VARCHAR NOT NULL,
+            local_title VARCHAR,
+            local_code VARCHAR,
+            source VARCHAR,
+            demand_level VARCHAR,
+            salary_median_usd REAL,
+            created_at DATETIME,
+            FOREIGN KEY (occupation_id) REFERENCES occupations(id) ON DELETE CASCADE
+        )
+        """,
+        """
+        CREATE TABLE IF NOT EXISTS labour_market_indicators (
+            id VARCHAR PRIMARY KEY,
+            country_code VARCHAR NOT NULL,
+            indicator_name VARCHAR NOT NULL,
+            value REAL NOT NULL,
+            year INTEGER,
+            source VARCHAR,
+            dataset_version_id VARCHAR,
+            created_at DATETIME,
+            FOREIGN KEY (dataset_version_id) REFERENCES dataset_versions(id) ON DELETE SET NULL
+        )
+        """,
+    )
+    with engine.begin() as connection:
+        for ddl in ddl_statements:
+            connection.exec_driver_sql(ddl)
+
+    index_statements = (
+        "CREATE INDEX IF NOT EXISTS ix_occupations_isco_code ON occupations (isco_code)",
+        "CREATE INDEX IF NOT EXISTS ix_occupations_esco_code ON occupations (esco_code)",
+        "CREATE INDEX IF NOT EXISTS ix_occupations_onet_code ON occupations (onet_code)",
+        "CREATE INDEX IF NOT EXISTS ix_occupations_sector ON occupations (sector)",
+        "CREATE INDEX IF NOT EXISTS ix_occupations_country_coverage ON occupations (country_coverage)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_occupation_codes ON occupations (isco_code, esco_code, onet_code)",
+        "CREATE INDEX IF NOT EXISTS ix_skills_esco_skill_code ON skills (esco_skill_code)",
+        "CREATE INDEX IF NOT EXISTS ix_skills_onet_skill_code ON skills (onet_skill_code)",
+        "CREATE INDEX IF NOT EXISTS ix_skills_skill_type ON skills (skill_type)",
+        "CREATE INDEX IF NOT EXISTS ix_occupation_skills_occupation_id ON occupation_skills (occupation_id)",
+        "CREATE INDEX IF NOT EXISTS ix_occupation_skills_skill_id ON occupation_skills (skill_id)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_occupation_skill ON occupation_skills (occupation_id, skill_id)",
+        "CREATE INDEX IF NOT EXISTS ix_skill_aliases_skill_id ON skill_aliases (skill_id)",
+        "CREATE INDEX IF NOT EXISTS ix_skill_aliases_alias ON skill_aliases (alias)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_skill_alias ON skill_aliases (skill_id, alias, locale)",
+        "CREATE INDEX IF NOT EXISTS ix_qualifications_isced_code ON qualifications (isced_code)",
+        "CREATE INDEX IF NOT EXISTS ix_qualifications_level ON qualifications (level)",
+        "CREATE INDEX IF NOT EXISTS ix_occupation_country_mappings_occupation_id ON occupation_country_mappings (occupation_id)",
+        "CREATE INDEX IF NOT EXISTS ix_occupation_country_mappings_country_code ON occupation_country_mappings (country_code)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS uq_occupation_country ON occupation_country_mappings (occupation_id, country_code)",
+        "CREATE INDEX IF NOT EXISTS ix_labour_market_indicators_country_code ON labour_market_indicators (country_code)",
+        "CREATE INDEX IF NOT EXISTS ix_labour_market_indicators_indicator_name ON labour_market_indicators (indicator_name)",
+        "CREATE INDEX IF NOT EXISTS ix_labour_market_indicators_year ON labour_market_indicators (year)",
+    )
+    with engine.begin() as connection:
+        for ddl in index_statements:
+            connection.exec_driver_sql(ddl)
