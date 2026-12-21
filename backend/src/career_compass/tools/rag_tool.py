@@ -37,13 +37,17 @@ class RAGCitation(BaseModel):
     source: str = Field(min_length=1)
     snippet: str | None = None
     section: str | None = None
+    heading_path: str | None = None
     source_organization: str | None = None
     source_url: str | None = None
     country_coverage: str | None = None
     occupational_sector: str | None = None
+    isco_major_group: str | None = None
     occupation_code: str | None = None
     publication_date: str | None = None
+    last_updated: str | None = None
     licence: str | None = None
+    authoritative: bool | None = None
 
     @field_validator("source")
     @classmethod
@@ -52,9 +56,20 @@ class RAGCitation(BaseModel):
             raise ValueError("RAG citation source cannot be blank.")
         return value.strip()
 
-    @field_validator("snippet", "section", "source_organization", "source_url",
-                       "country_coverage", "occupational_sector", "occupation_code",
-                       "publication_date", "licence")
+    @field_validator(
+        "snippet",
+        "section",
+        "heading_path",
+        "source_organization",
+        "source_url",
+        "country_coverage",
+        "occupational_sector",
+        "isco_major_group",
+        "occupation_code",
+        "publication_date",
+        "last_updated",
+        "licence",
+    )
     @classmethod
     def _optional_str_must_not_be_blank(cls, value: str | None) -> str | None:
         if value is not None and not value.strip():
