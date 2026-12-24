@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "buildCommand": "cd frontend && npm ci && npm run build",
+  "outputDirectory": "frontend/dist",
+  "devCommand": "cd frontend && npm run dev",
+  "installCommand": "cd frontend && npm ci",
+  "framework": "vite",
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "${VITE_API_BASE}/api/$1" },
+    { "source": "/(.*)", "destination": "/index.html" }
+  ],
+  "env": {
+    "VITE_API_BASE": {
+      "description": "Production CareerCompass AI backend URL (no trailing path). e.g. https://api.careercompass.example.com",
+      "type": "String",
+      "required": true
+    }
+  }
+}

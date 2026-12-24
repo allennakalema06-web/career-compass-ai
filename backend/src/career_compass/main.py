@@ -5,6 +5,7 @@ conversation history, approval/resume, token usage, and streaming chat.
 """
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -19,11 +20,12 @@ os.environ["LANGGRAPH_STRICT_MSGPACK"] = "true"
 
 from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import StreamingResponse
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.errors import GraphRecursionError
 from langgraph.types import Command
 from pydantic import BaseModel
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 import career_compass.agent.graph as agent_graph
@@ -36,7 +38,11 @@ from career_compass.auth import (
 )
 from career_compass.auth import router as auth_router
 from career_compass.config import settings
-from career_compass.db.migrations import initialize_schema
+from career_compass.db.migrations import (
+    SCHEMA_VERSION,
+    get_schema_version,
+    initialize_schema,
+)
 from career_compass.db.models import (
     Conversation,
     DailyUserUsage,
@@ -46,8 +52,15 @@ from career_compass.db.models import (
     UserPreference,
     UserSession,
 )
-from career_compass.db.session import SessionLocal, engine, get_db
+from career_compass.db.session import (
+    SessionLocal,
+    build_checkpointer,
+    dispose_engine,
+    engine,
+    get_db,
+)
 from career_compass.http_limits import RequestBodyLimitMiddleware
+from career_compass.logging_config import setup_logging
 from career_compass.memory.manager import MemoryManager
 from career_compass.rate_limits import (
     enforce_rate_limit,
@@ -74,9 +87,22 @@ from career_compass.security.tool_output import sanitize_tool_payload
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     initialize_schema(engine)
-    checkpoint_path = Path(settings.checkpoint_db_path).expanduser().resolve()
-    checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-    async with AsyncSqliteSaver.from_conn_string(str(checkpoint_path)) as checkpointer:
+    logger = logging.getLogger(__name__)
+    current_version = get_schema_version(engine)
+    if current_version != SCHEMA_VERSION:
+        logger.info(
+            "Schema version %s applied (previous: %s)", SCHEMA_VERSION, current_version
+        )
+    if settings.is_postgresql:
+        logger.warning(
+            "PostgreSQL database configured. Durable conversation state requires "
+            "langgraph-checkpoint-postgres; falling back to SQLite checkpoints if "
+            "it is not installed."
+        )
+    async with build_checkpointer(
+        settings.effective_database_url,
+        checkpoint_path=settings.checkpoint_db_path,
+    ) as checkpointer:
         await checkpointer.setup()
         app.state.graph, app.state.stream_graph = compile_graphs(checkpointer)
         try:
@@ -84,6 +110,7 @@ async def lifespan(app: FastAPI):
         finally:
             app.state.graph = None
             app.state.stream_graph = None
+    dispose_engine()
 
 
 router = APIRouter()
@@ -321,7 +348,45 @@ def _filter_stream_citations(
 
 @router.get("/health")
 async def health():
-    return {"status": "ok", "app": settings.app_name, "version": settings.app_version}
+    """Application health.  Reports overall status plus database connectivity."""
+    db_ok = False
+    db_detail = None
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+        db_ok = True
+    except Exception as exc:  # noqa: BLE001
+        db_detail = type(exc).__name__
+    status = "ok" if db_ok else "degraded"
+    return {
+        "status": status,
+        "app": settings.app_name,
+        "version": settings.app_version,
+        "database": "connected" if db_ok else "disconnected",
+        **({"database_error": db_detail} if db_detail else {}),
+    }
+
+
+@router.get("/ready")
+async def ready(request: Request):
+    """Readiness probe: database reachable and the agent graph is compiled.
+
+    Distinguishes application readiness (this endpoint) from liveness
+    (/health).  Fails with 503 until the database and graph are available.
+    """
+    reasons: list[str] = []
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SELECT 1"))
+    except Exception as exc:  # noqa: BLE001
+        reasons.append(f"database: {type(exc).__name__}")
+    if getattr(request.app.state, "graph", None) is None:
+        reasons.append("agent graph not compiled")
+    if reasons:
+        raise HTTPException(
+            status_code=503, detail={"status": "not ready", "reasons": reasons}
+        )
+    return {"status": "ready", "app": settings.app_name}
 
 
 @router.post("/api/chat", response_model=ChatResponseAPI)
@@ -1092,6 +1157,20 @@ def _validate_production_config() -> None:
     missing = []
     if not settings.openai_api_key:
         missing.append("OPENAI_API_KEY")
+    # Reject wildcard CORS origins in production.
+    origins = [
+        origin.strip()
+        for origin in settings.frontend_origins.split(",")
+        if origin.strip()
+    ]
+    if "*" in origins:
+        missing.append("FRONTEND_ORIGINS (wildcard '*' not allowed in production)")
+    # Production requires explicitly configured trusted hosts.
+    trusted_hosts = [
+        h.strip() for h in settings.trusted_hosts.split(",") if h.strip()
+    ]
+    if not trusted_hosts:
+        missing.append("TRUSTED_HOSTS (required in production)")
     if missing:
         raise RuntimeError(
             "Production configuration is incomplete: missing required secret(s): "
@@ -1113,7 +1192,18 @@ def create_app() -> FastAPI:
         openapi_url=openapi_url,
     )
     _validate_production_config()
+    setup_logging(settings.log_level)
     application.state.database_engine = engine
+
+    # Host-header validation.  In production only configured trusted hosts are
+    # accepted; in development localhost is allowed.
+    trusted_hosts = [
+        h.strip() for h in settings.trusted_hosts.split(",") if h.strip()
+    ]
+    if settings.app_env.lower() != "production" and not trusted_hosts:
+        trusted_hosts = ["*"]
+    application.add_middleware(TrustedHostMiddleware, allowed_hosts=trusted_hosts)
+
     application.add_middleware(
         RequestBodyLimitMiddleware,
         max_bytes=settings.max_request_body_bytes,

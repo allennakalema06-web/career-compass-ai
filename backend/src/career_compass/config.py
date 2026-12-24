@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from pydantic import Field
+from pydantic import Field, computed_field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     app_env: str = "development"
     frontend_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    log_level: str = "INFO"
+    # Comma-separated trusted host patterns for proxy/HTTPS termination and
+    # Host-header validation.  Empty disallows all non-local Host headers in
+    # production.  Populate with your production domain(s) before deploying.
+    trusted_hosts: str = ""
 
     # LLM
     openai_api_key: str = ""
@@ -66,6 +71,38 @@ class Settings(BaseSettings):
     data_dir: Path = BASE_DIR / "data"
     sqlite_db_path: Path = BASE_DIR / "data" / "career_compass.db"
     checkpoint_db_path: Path = BASE_DIR / "data" / "career_compass_checkpoints.sqlite"
+
+    # ------------------------------------------------------------------
+    # Database
+    # ------------------------------------------------------------------
+    # DATABASE_URL overrides the default local SQLite file. When unset, the
+    # application uses ``sqlite_db_path`` below. PostgreSQL URLs must use the
+    # ``postgresql+psycopg://`` scheme and require the ``psycopg[binary]``
+    # driver (and langgraph-checkpoint-postgres for durable PostgreSQL
+    # checkpoints).  ``psycopg[binary]`` is not a hard dependency because it is
+    # not available offline in every environment; install it for production.
+    database_url: str | None = None
+
+    # Connection pooling (applied to PostgreSQL; SQLite uses a single-file
+    # StaticPool).
+    db_pool_size: int = Field(default=5, ge=1, le=100)
+    db_max_overflow: int = Field(default=10, ge=0, le=100)
+    db_pool_timeout: int = Field(default=30, ge=1, le=300)
+    database_echo: bool = False
+
+    @computed_field  # type: ignore[misc]
+    @property
+    def effective_database_url(self) -> str:
+        """Resolve the database URL, defaulting to a local SQLite file."""
+        if self.database_url:
+            return self.database_url
+        return f"sqlite:///{self.sqlite_db_path}"
+
+    @computed_field  # type: ignore[misc]
+    @property
+    def is_postgresql(self) -> bool:
+        url = self.effective_database_url
+        return url.startswith(("postgresql+", "postgres://"))
 
     # RAG
     embedding_model_name: str = "all-MiniLM-L6-v2"

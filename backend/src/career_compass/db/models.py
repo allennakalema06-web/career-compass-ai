@@ -219,7 +219,7 @@ class DatasetVersion(Base):
     id = Column(String, primary_key=True, default=lambda: str(uuid4()))
     source_organization = Column(String, nullable=False, index=True)  # ILO, EC, USDOL, UNESCO, World Bank
     dataset_name = Column(String, nullable=False)                     # ISCO-08, ESCO, O*NET, ISCED, ILOSTAT, GJID
-    version = Column(String, nullable=False)                          # e.g. "2008", "31.1", "2024"
+    version = Column(String, nullable=True)                          # e.g. "2008", "31.1", "2024"
     publication_date = Column(Date, nullable=True)
     license = Column(String, nullable=False)
     attribution = Column(Text, nullable=True)

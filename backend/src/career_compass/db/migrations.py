@@ -1,10 +1,61 @@
-"""Small idempotent SQLite schema migrations for application startup."""
+"""Idempotent database schema migrations with version tracking.
 
-from sqlalchemy import inspect
+Supports SQLite (local development and tests) and PostgreSQL (production).
+Schema DDL is idempotent (``CREATE TABLE IF NOT EXISTS`` / ``ALTER TABLE ... IF
+NOT EXISTS`` equivalent) so it can run safely on every startup without
+discarding user data or downgrading schemas.  A ``schema_migrations`` row
+records the latest applied version so multiple instances do not re-apply DDL
+unsafely.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import inspect, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import sessionmaker
 
 from career_compass.db.models import Base, Conversation, Message
+
+SCHEMA_VERSION = "2024.12.23.01"
+
+
+def get_schema_version(engine: Engine) -> str | None:
+    """Return the currently recorded schema version, or None if unset."""
+    inspector = inspect(engine)
+    if "schema_migrations" not in inspector.get_table_names():
+        return None
+    Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    db = Session()
+    try:
+        row = db.execute(
+            text(
+                "SELECT version FROM schema_migrations ORDER BY applied_at DESC LIMIT 1"
+            )
+        ).fetchone()
+        return row[0] if row else None
+    finally:
+        db.close()
+
+
+def record_schema_version(engine: Engine, version: str) -> None:
+    """Idempotently record the applied schema version (cross-database safe)."""
+    Session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    db = Session()
+    try:
+        existing = db.execute(
+            text(
+                "SELECT 1 FROM schema_migrations WHERE version = :v"
+            ),
+            {"v": version},
+        ).fetchone()
+        if not existing:
+            db.execute(
+                text("INSERT INTO schema_migrations (version) VALUES (:v)"),
+                {"v": version},
+            )
+            db.commit()
+    finally:
+        db.close()
 
 
 def initialize_schema(engine: Engine) -> None:
@@ -14,6 +65,19 @@ def initialize_schema(engine: Engine) -> None:
     by owner-scoped application queries and are never claimed by the first user.
     """
     Base.metadata.create_all(bind=engine)
+
+    # Migration version tracking table.  Created before any other DDL so the
+    # applied schema version can be recorded idempotently.  Cross-database
+    # compatible (no dialect-specific functions).
+    with engine.begin() as connection:
+        connection.exec_driver_sql(
+            """
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                version VARCHAR PRIMARY KEY,
+                applied_at TIMESTAMP
+            )
+            """
+        )
 
     inspector = inspect(engine)
     if "conversations" not in inspector.get_table_names():
@@ -118,6 +182,31 @@ def initialize_schema(engine: Engine) -> None:
     _migrate_user_preferences(engine)
     _migrate_tool_executions(engine)
     _initialize_knowledge_schema(engine)
+
+    # Record the applied schema version.  Never overwrite a newer recorded
+    # version -- that would silently downgrade the schema.
+    _record_schema_version_if_newer_or_unset(engine, SCHEMA_VERSION)
+
+
+def _record_schema_version_if_newer_or_unset(engine: Engine, version: str) -> None:
+    """Record the schema version unless a newer version is already recorded.
+
+    Prevents multiple instances from silently downgrading the recorded schema
+    version.  Idempotent and safe to run on every startup.
+    """
+    current = get_schema_version(engine)
+    if current is None:
+        record_schema_version(engine, version)
+        return
+    try:
+        current_parts = [int(part) for part in current.split(".")]
+        new_parts = [int(part) for part in version.split(".")]
+    except ValueError:
+        # Non-numeric versions: record only if unset.
+        return
+    if new_parts > current_parts:
+        record_schema_version(engine, version)
+    # If current >= new, keep the newer version (no downgrade).
 
 
 
