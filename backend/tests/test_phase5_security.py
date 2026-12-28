@@ -48,7 +48,7 @@ def client(monkeypatch, tmp_path):
         "checkpoint_db_path",
         tmp_path / "career-compass-checkpoints.sqlite",
     )
-    monkeypatch.setattr(agent_graph, "get_llm", lambda model=None: FakeModel())
+    monkeypatch.setattr(agent_graph, "get_llm", lambda model=None, temperature=None, max_tokens=None: FakeModel())
     monkeypatch.setattr(agent_graph, "_has_live_key", lambda: True)
     monkeypatch.setattr(agent_graph, "_track_llm_usage", lambda *args, **kwargs: None)
     app = main.create_app()
@@ -222,7 +222,7 @@ def test_cors_allows_only_configured_methods(monkeypatch, tmp_path):
         "checkpoint_db_path",
         tmp_path / "cors-checkpoints.sqlite",
     )
-    monkeypatch.setattr(agent_graph, "get_llm", lambda model=None: FakeModel())
+    monkeypatch.setattr(agent_graph, "get_llm", lambda model=None, temperature=None, max_tokens=None: FakeModel())
     monkeypatch.setattr(agent_graph, "_has_live_key", lambda: True)
     monkeypatch.setattr(agent_graph, "_track_llm_usage", lambda *args, **kwargs: None)
     app = main.create_app()

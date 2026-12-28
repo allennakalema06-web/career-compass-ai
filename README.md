@@ -146,13 +146,13 @@ CareerCompass AI uses a Python-based backend, a React frontend, and an AI agent 
 | Frontend library | React | User interface development |
 | Frontend build tool | Vite | Development server and production builds |
 | AI orchestration | LangGraph | Agent workflow execution and state management |
-| AI provider | OpenAI API | Language-model generation |
+| AI provider | OpenAI API (platform-configured) | Language-model generation via provider-independent service |
 | Vector database | ChromaDB | Vector storage and semantic retrieval |
 | Embeddings | Sentence Transformers | Text embedding generation |
 | Embedding model | all-MiniLM-L6-v2 | Converts text into vector representations |
-| Relational database | SQLite | Application data persistence |
+| Relational database | SQLite (dev) / PostgreSQL (production) | Application data persistence |
 | Database toolkit | SQLAlchemy | Database models and queries |
-| Agent persistence | LangGraph SQLite Checkpointer | Persistent agent workflow state |
+| Agent persistence | LangGraph SQLite/PostgreSQL Checkpointer | Persistent agent workflow state |
 | Backend testing | pytest | Backend automated testing |
 | Frontend testing | npm test | Frontend automated testing |
 | Browser testing | Playwright | Browser-based application testing |
@@ -202,8 +202,8 @@ flowchart TD
     CHAT --> LLM[OpenAI API]
     TOOLS --> LLM
 
-    MEM --> DB[(SQLite Database)]
-    AGENT --> CHECKPOINT[(SQLite Checkpoints)]
+    MEM --> DB[(SQLite Database / PostgreSQL)]
+    AGENT --> CHECKPOINT[(SQLite / PostgreSQL Checkpoints)]
 
     AGENT --> REVIEW[Human Approval]
     REVIEW --> API
@@ -357,7 +357,7 @@ The application associates workflow threads with authenticated user and workflow
 
 ### Database Files
 
-By default, the application uses two separate SQLite files:
+By default, the application uses SQLite database files:
 
 ```text
 backend/data/
@@ -367,7 +367,15 @@ backend/data/
 
 The first stores application data. The second stores LangGraph checkpoints and workflow state.
 
-These generated database files must remain local and are excluded from the submission.
+For production deployment, set `DATABASE_URL` to a PostgreSQL connection string (e.g. Neon PostgreSQL):
+
+```env
+DATABASE_URL=postgresql+psycopg://user:password@host:5432/database
+```
+
+When PostgreSQL is configured, the application uses connection pooling and the LangGraph PostgreSQL checkpointer for durable conversation and workflow persistence across restarts and deployments. SQLite remains the default for local development and tests.
+
+These generated database files must remain local and are excluded from the Git submission.
 
 ## Human-in-the-Loop Review
 
@@ -697,14 +705,11 @@ The following results were recorded for the current project version:
 
 | Verification | Result |
 |---|---|
-| Backend automated tests | 88 passed |
+| Backend automated tests | 183 passed |
 | Ruff | All checks passed |
-| Frontend tests | 10 passed across 3 test files |
+| Frontend tests | 24 passed |
 | TypeScript checks | Passed |
 | Frontend production build | Passed |
-| Playwright smoke tests | 4 passed |
-| Frontend npm audit | 0 vulnerabilities |
-| Frontend production dependency audit | 0 vulnerabilities |
 
 The live acceptance test suite was not included in the recorded smoke-test run because it requires explicit configuration and live model calls.
 

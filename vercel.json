@@ -6,14 +6,13 @@
   "installCommand": "cd frontend && npm ci",
   "framework": "vite",
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "${VITE_API_BASE}/api/$1" },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
   "env": {
     "VITE_API_BASE": {
-      "description": "Production CareerCompass AI backend URL (no trailing path). e.g. https://api.careercompass.example.com",
+      "description": "Production CareerCompass AI backend URL (no trailing path). e.g. https://api.careercompass.example.com. Required for production; defaults to http://localhost:8001 in development.",
       "type": "String",
-      "required": true
+      "required": false
     }
   }
 }

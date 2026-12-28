@@ -53,7 +53,7 @@ def workflow_environment(monkeypatch, tmp_path):
         "checkpoint_db_path",
         tmp_path / "career-compass-checkpoints.sqlite",
     )
-    monkeypatch.setattr(agent_graph, "get_llm", lambda model=None: FakeModel())
+    monkeypatch.setattr(agent_graph, "get_llm", lambda model=None, temperature=None, max_tokens=None: FakeModel())
     monkeypatch.setattr(agent_graph, "_has_live_key", lambda: True)
     monkeypatch.setattr(agent_graph, "_track_llm_usage", lambda *args, **kwargs: None)
     return tmp_path, test_sessions
@@ -1018,7 +1018,7 @@ def test_failed_generation_does_not_persist_assistant_message(client, monkeypatc
             raise RuntimeError("model unavailable")
             yield
 
-    monkeypatch.setattr(agent_graph, "get_llm", lambda model=None: FailingModel())
+    monkeypatch.setattr(agent_graph, "get_llm", lambda model=None, temperature=None, max_tokens=None: FailingModel())
     response = client.post(
         "/api/chat",
         json={"message": "What skills do I need to become a software engineer?"},

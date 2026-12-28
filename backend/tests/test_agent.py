@@ -1,5 +1,7 @@
 """Tests for agent graph routing and state."""
 
+import asyncio
+
 from langgraph.checkpoint.memory import MemorySaver
 
 from career_compass.agent.graph import build_graph
@@ -39,12 +41,12 @@ def test_draft_node_requires_configured_openai_key(monkeypatch):
     from career_compass.agent.graph import draft_node
 
     monkeypatch.setattr("career_compass.agent.graph._has_live_key", lambda: False)
-    result = draft_node({
+    result = asyncio.run(draft_node({
         "user_message": "What skills do I need?",
         "route": "chat",
         "step_count": 1,
-    })
-    assert "OPENAI_API_KEY" in result["error"]
+    }))
+    assert "AI provider" in result["error"]
 
 
 def test_tool_node_rejects_work_when_local_execution_slots_are_full(monkeypatch):
@@ -82,7 +84,7 @@ def _demo_route(monkeypatch, message: str):
         "user_id": "user-1",
         "workflow_id": "wf-1",
     }
-    return route_node(state)
+    return asyncio.run(route_node(state))
 
 
 def test_demo_routes_ordinary_skills_question_to_chat_not_skills_gap(monkeypatch):
@@ -128,12 +130,12 @@ def test_route_node_uses_structured_model_output(monkeypatch):
             }
 
     monkeypatch.setattr("career_compass.agent.graph._has_live_key", lambda: True)
-    monkeypatch.setattr("career_compass.agent.graph.get_llm", lambda model=None: StructuredModel())
+    monkeypatch.setattr("career_compass.agent.graph.get_llm", lambda model=None, temperature=None, max_tokens=None: StructuredModel())
     monkeypatch.setattr("career_compass.agent.graph._track_llm_usage", lambda *args, **kwargs: None)
-    result = route_node({
+    result = asyncio.run(route_node({
         "user_message": "Analyse this nurse job advert.",
         "step_count": 1,
-    })
+    }))
     assert result["route"] == "job_analysis"
     assert result["tool_name"] == "analyze_job_description"
     assert result["tool_args"]["job_description"].startswith("Nurse")
@@ -150,8 +152,8 @@ def test_unknown_structured_route_is_blocked(monkeypatch):
             return {"route": "chat", "tool_name": "delete_database", "tool_args": {}}
 
     monkeypatch.setattr("career_compass.agent.graph._has_live_key", lambda: True)
-    monkeypatch.setattr("career_compass.agent.graph.get_llm", lambda model=None: StructuredModel())
-    result = route_node({"user_message": "Hello", "step_count": 1})
+    monkeypatch.setattr("career_compass.agent.graph.get_llm", lambda model=None, temperature=None, max_tokens=None: StructuredModel())
+    result = asyncio.run(route_node({"user_message": "Hello", "step_count": 1}))
     assert result["route"] == "blocked"
     assert "operation is not allowed" in result["error"]
 
@@ -208,30 +210,6 @@ def test_malformed_rag_output_is_rejected(monkeypatch):
         "route": "rag",
         "tool_name": "retrieve_career_knowledge",
         "tool_args": {"query": "career outlook"},
-        "step_count": 1,
-    })
-    assert "invalid structured output" in result["error"].lower()
-
-
-def test_malformed_external_output_is_rejected(monkeypatch):
-    from career_compass.agent.graph import tool_node
-    from career_compass.tools.base import ToolResult
-
-    monkeypatch.setattr(
-        "career_compass.tools.external_api.ExternalAPITool.run",
-        lambda self, arguments, conversation_id=None: ToolResult(
-            tool_name="fetch_practical_info",
-            success=True,
-            data={"source": "github_public", "items": "not-a-list", "summary": ""},
-        ),
-    )
-    result = tool_node({
-        "route": "job_analysis",
-        "tool_name": "fetch_practical_info",
-        "tool_args": {"query": "career demand", "context": "technology"},
-        "tool_chain": ["fetch_practical_info"],
-        "workflow_args": {"query": "career demand", "context": "technology"},
-        "tool_chain_results": {},
         "step_count": 1,
     })
     assert "invalid structured output" in result["error"].lower()

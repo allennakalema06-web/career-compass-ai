@@ -1,8 +1,10 @@
 """Tests for career tools."""
 
 import pytest
+from sqlalchemy import text
 
-from career_compass.tools.external_api import ExternalAPITool
+from career_compass.db.models import Base
+from career_compass.db.session import SessionLocal
 from career_compass.tools.job_analysis import (
     JobAnalysisOutput,
     JobAnalysisTool,
@@ -12,6 +14,70 @@ from career_compass.tools.job_analysis import (
 from career_compass.tools.provenance import issue_roadmap_provenance
 from career_compass.tools.roadmap import RoadmapTool
 from career_compass.tools.skills_gap import SkillsGapTool
+
+
+def _seed_skills_gap_db() -> None:
+    """Seed minimal occupational data for skills-gap tests using the app session."""
+    session = SessionLocal()
+    try:
+        session.execute(
+            text(
+                """
+            INSERT OR IGNORE INTO dataset_versions (id, source_organization, dataset_name, version,
+                license, attribution, source_url, checksum, row_count, status, retrieved_at)
+            VALUES ('v1', 'European Commission', 'ESCO', '1.0', 'CC BY 4.0',
+                'Attribution', 'https://esco.ec.europa.eu', 'abc', 3, 'ingested',
+                '2026-01-01T00:00:00+00:00')
+            """
+            )
+        )
+        session.execute(
+            text(
+                """
+            INSERT OR IGNORE INTO occupations (id, isco_code, esco_code, onet_code, title, description,
+                major_group, sector, country_coverage, is_regulated, dataset_version_id,
+                created_at, updated_at)
+            VALUES ('occ-backend', '2513', NULL, NULL, 'Backend Developer',
+                'Designs and implements server-side applications.', '25', 'ICT', NULL, 0,
+                'v1', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')
+            """
+            )
+        )
+        session.execute(
+            text(
+                """
+            INSERT OR IGNORE INTO skills (id, esco_skill_code, onet_skill_code, title, description,
+                skill_type, dataset_version_id, created_at, updated_at)
+            VALUES
+                ('skill-python', NULL, NULL, 'Python programming', 'Write Python code.', 'skill', 'v1', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'),
+                ('skill-sql', NULL, NULL, 'SQL', 'Query relational databases.', 'skill', 'v1', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'),
+                ('skill-rest-api', NULL, NULL, 'REST API design and implementation', 'Design RESTful APIs.', 'skill', 'v1', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'),
+                ('skill-django', NULL, NULL, 'Django', 'Python web framework.', 'skill', 'v1', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'),
+                ('skill-authentication', NULL, NULL, 'Authentication', 'Implement auth systems.', 'skill', 'v1', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'),
+                ('skill-deployment', NULL, NULL, 'Deployment practices', 'Deploy applications.', 'skill', 'v1', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'),
+                ('skill-postgresql', NULL, NULL, 'PostgreSQL', 'Relational database system.', 'skill', 'v1', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00'),
+                ('skill-javascript', NULL, NULL, 'JavaScript', 'Scripting language.', 'skill', 'v1', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')
+            """
+            )
+        )
+        session.execute(
+            text(
+                """
+            INSERT OR IGNORE INTO occupation_skills (id, occupation_id, skill_id, relationship_type,
+                evidence_level, source, created_at)
+            VALUES
+                ('os-1', 'occ-backend', 'skill-python', 'essential', 'verified', 'ESCO', '2026-01-01T00:00:00+00:00'),
+                ('os-2', 'occ-backend', 'skill-rest-api', 'essential', 'verified', 'ESCO', '2026-01-01T00:00:00+00:00'),
+                ('os-3', 'occ-backend', 'skill-authentication', 'desirable', 'mapped', 'ESCO', '2026-01-01T00:00:00+00:00'),
+                ('os-4', 'occ-backend', 'skill-deployment', 'desirable', 'mapped', 'ESCO', '2026-01-01T00:00:00+00:00'),
+                ('os-5', 'occ-backend', 'skill-postgresql', 'essential', 'verified', 'ESCO', '2026-01-01T00:00:00+00:00'),
+                ('os-6', 'occ-backend', 'skill-javascript', 'desirable', 'mapped', 'ESCO', '2026-01-01T00:00:00+00:00')
+            """
+            )
+        )
+        session.commit()
+    finally:
+        session.close()
 
 
 @pytest.fixture(autouse=True)
@@ -276,6 +342,7 @@ def test_framework_skills_gap_keeps_backend_advert_kubernetes_requirement():
 
 
 def test_framework_only_suggestions_are_not_advert_mandatory_gaps():
+    _seed_skills_gap_db()
     tool = SkillsGapTool()
     result = tool.run(
         {
@@ -301,6 +368,7 @@ def test_framework_only_suggestions_are_not_advert_mandatory_gaps():
 
 
 def test_explicit_sql_requirement_is_a_gap_when_unsupported():
+    _seed_skills_gap_db()
     tool = SkillsGapTool()
     result = tool.run(
         {
@@ -650,7 +718,6 @@ def test_invalid_gap_assessment_is_rejected():
 def test_malformed_rag_and_external_output_schemas_are_rejected():
     from pydantic import ValidationError
 
-    from career_compass.tools.external_api import ExternalAPIOutput
     from career_compass.tools.rag_tool import RAGCitation, RAGOutput
 
     with pytest.raises(ValidationError):
@@ -658,20 +725,9 @@ def test_malformed_rag_and_external_output_schemas_are_rejected():
     with pytest.raises(ValidationError):
         RAGOutput(context="content", citations=[{"id": 1, "source": ""}])
     with pytest.raises(ValidationError):
-        ExternalAPIOutput(source="", summary="summary")
-    with pytest.raises(ValidationError):
-        ExternalAPIOutput(source="github_public", summary="summary", items=[{"name": "", "url": "https://example.com"}])
-    with pytest.raises(ValidationError):
-        ExternalAPIOutput(source="github_public", summary="summary", items=[{"name": "repo", "url": "not-a-url"}])
-
-    with pytest.raises(ValidationError):
         RAGOutput(context="   ", citations=[])
     with pytest.raises(ValidationError):
         RAGCitation(source="   ")
-    with pytest.raises(ValidationError):
-        ExternalAPIOutput(source="   ", summary="summary")
-    with pytest.raises(ValidationError):
-        ExternalAPIOutput(source="github_public", summary="   ", items=[])
 
 
 def test_provenance_is_single_use_and_bound_to_identity(monkeypatch, tmp_path):
@@ -803,84 +859,3 @@ def test_concurrent_provenance_consumption_has_one_winner(monkeypatch, tmp_path)
         results = list(pool.map(lambda _: consume(), range(2)))
     assert sum(result is not None for result in results) == 1
     engine.dispose()
-
-
-def test_external_api_tool_degrades_offline_and_uses_configured_timeout(monkeypatch):
-    import httpx
-
-    from career_compass.tools import external_api
-
-    observed = {}
-
-    class OfflineClient:
-        def __init__(self, timeout, limits):
-            observed["timeout"] = timeout
-            observed["limits"] = limits
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return None
-
-        def stream(self, *args, **kwargs):
-            class OfflineResponse:
-                def __enter__(self):
-                    return self
-
-                def __exit__(self, *args):
-                    return None
-
-                def raise_for_status(self):
-                    return None
-
-                def iter_bytes(self):
-                    raise httpx.ConnectTimeout("mock timeout")
-
-            return OfflineResponse()
-
-    monkeypatch.setattr(external_api.settings, "external_tool_timeout_seconds", 2.0)
-    monkeypatch.setattr(external_api.httpx, "Client", OfflineClient)
-    tool = ExternalAPITool()
-    result = tool.run({"query": "software engineering salary", "context": "technology"})
-    assert result.success is True
-    assert "summary" in result.data or "items" in result.data
-    assert observed["timeout"].read == 2.0
-    assert observed["timeout"].connect == 2.0
-    assert observed["limits"].max_connections == 2
-
-
-def test_external_api_tool_caps_response_bytes(monkeypatch):
-    from career_compass.tools import external_api
-
-    class LargeResponse:
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return None
-
-        def raise_for_status(self):
-            return None
-
-        def iter_bytes(self):
-            yield b"x" * 1025
-
-    class Client:
-        def __init__(self, **kwargs):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return None
-
-        def stream(self, *args, **kwargs):
-            return LargeResponse()
-
-    monkeypatch.setattr(external_api.settings, "max_external_tool_response_bytes", 1024)
-    monkeypatch.setattr(external_api.httpx, "Client", Client)
-    result = ExternalAPITool().run({"query": "data analyst demand"})
-    assert result.success is True
-    assert result.data["source"] == "offline-guidance"

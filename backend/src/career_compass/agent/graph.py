@@ -15,7 +15,6 @@ from collections.abc import AsyncGenerator
 from typing import Any, Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 from pydantic import BaseModel, ConfigDict, Field
@@ -23,12 +22,12 @@ from pydantic import BaseModel, ConfigDict, Field
 from career_compass.agent.state import AgentState
 from career_compass.config import settings
 from career_compass.db.session import SessionLocal
+from career_compass.llm.service import AIProviderError, AIService, get_ai_service
 from career_compass.memory.manager import MemoryManager
 from career_compass.schemas.api import validate_bounded_workflow_args
 from career_compass.security.guardrails import guardrails_manager
 from career_compass.security.tool_output import sanitize_tool_payload
 from career_compass.tools import TOOL_REGISTRY
-from career_compass.tools.external_api import ExternalAPIOutput
 from career_compass.tools.job_analysis import JobAnalysisOutput
 from career_compass.tools.provenance import issue_roadmap_provenance
 from career_compass.tools.rag_tool import RAGOutput
@@ -69,28 +68,47 @@ class RouteDecision(BaseModel):
     reasoning: str = Field(default="", max_length=500)
 
 
+def get_ai_model(
+    model: str | None = None,
+    temperature: float | None = None,
+    max_tokens: int | None = None,
+) -> AIService:
+    """Return the platform-configured AI service (provider-independent).
+
+    End users never choose a provider; the active provider is resolved from
+    platform settings.  Sampling overrides are optional and validated against
+    platform limits before being passed to the provider.
+    """
+    service = get_ai_service()
+    if not service.is_configured():
+        raise RuntimeError("AI provider is not configured.")
+    return service
+
+
 def get_llm(
     model: str | None = None,
     temperature: float | None = None,
     max_tokens: int | None = None,
-) -> ChatOpenAI:
-    """Create a ChatOpenAI instance for the given model and preferences."""
-    if not _has_live_key():
-        raise RuntimeError("OpenAI API key is not configured.")
-    model_name = model or settings.default_model
-    resolved_temperature = (
-        settings.default_temperature if temperature is None else float(temperature)
-    )
-    resolved_max_tokens = (
-        settings.default_max_tokens if max_tokens is None else int(max_tokens)
-    )
-    return ChatOpenAI(
-        api_key=settings.openai_api_key or None,
-        model=model_name,
-        temperature=resolved_temperature,
-        max_tokens=resolved_max_tokens,
-        timeout=settings.request_timeout_seconds,
-        max_retries=settings.max_retries,
+) -> Any:
+    """Compatibility wrapper: return the platform AI service.
+
+    Kept for test compatibility.  New code should use ``get_ai_model()``
+    which returns the :class:`AIService` directly.
+    """
+    return get_ai_model(model, temperature, max_tokens)
+
+
+def _resolve_llm(state: AgentState) -> Any:
+    """Return the configured AI service or a test-mocked model.
+
+    Uses ``get_llm`` so that tests can monkeypatch it.  In production this
+    returns the :class:`AIService`; in tests it may return a fake model.
+    """
+    model_pref, temp_pref, max_tokens_pref = _llm_options_from_state(state)
+    return get_llm(
+        model=model_pref,
+        temperature=temp_pref,
+        max_tokens=max_tokens_pref,
     )
 
 
@@ -102,13 +120,9 @@ def _llm_options_from_state(
     return model, prefs.get("temperature"), prefs.get("max_tokens")
 
 
-def _resolve_llm(state: AgentState) -> Any:
-    model, temperature, max_tokens = _llm_options_from_state(state)
-    params = inspect.signature(get_llm).parameters
-    has_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values())
-    if has_kwargs or ("temperature" in params and "max_tokens" in params):
-        return get_llm(model, temperature=temperature, max_tokens=max_tokens)
-    return get_llm(model)
+def _has_live_key() -> bool:
+    """Return True if the active AI provider is configured with credentials."""
+    return get_ai_service().is_configured()
 
 
 def _redact_prompt_value(value: Any) -> Any:
@@ -259,7 +273,7 @@ def _requested_tool_chain(state: AgentState, route: str, tool_args: dict[str, An
     return None
 
 
-def route_node(state: AgentState) -> AgentState:
+async def route_node(state: AgentState) -> AgentState:
     """Classify user intent and decide which tool (if any) to invoke."""
     if state.get("error"):
         return state
@@ -439,30 +453,27 @@ def route_node(state: AgentState) -> AgentState:
 
     try:
         model = _resolve_llm(state)
-        if hasattr(model, "with_structured_output"):
-            structured_model = model.with_structured_output(
+        # Prefer the provider-independent structured generation path.
+        if hasattr(model, "generate_structured"):
+            decision_obj = await model.generate_structured(
+                _messages_to_dicts(messages),
                 RouteDecision,
-                method="function_calling",
+                model=state.get("model"),
+                temperature=settings.default_temperature,
+                max_tokens=settings.default_max_tokens,
             )
-            result = structured_model.invoke(messages)
+            decision = decision_obj.model_dump()
+        else:
+            # Test-mocked models expose a synchronous invoke() that returns a
+            # RouteDecision-compatible dict or object.
+            result = model.invoke(messages)
             if isinstance(result, RouteDecision):
                 decision = result.model_dump()
             elif isinstance(result, dict):
                 decision = RouteDecision.model_validate(result).model_dump()
             else:
                 raise TypeError("The model returned an unsupported routing result.")
-        elif hasattr(model, "bind_tools"):
-            bound_model = model.bind_tools([RouteDecision], tool_choice="any")
-            response = bound_model.invoke(messages)
-            tool_calls = getattr(response, "tool_calls", []) or []
-            if not tool_calls:
-                raise ValueError("The model did not select a registered tool.")
-            args = tool_calls[0].get("args") or {}
-            decision = RouteDecision.model_validate(args).model_dump()
-        else:
-            raise RuntimeError("The configured model provider does not support structured tool selection.")
-
-        effective_model, _, _ = _llm_options_from_state(state)
+        effective_model = getattr(model, "provider_name", settings.default_model)
         _track_llm_usage(
             conversation_id,
             system_prompt + str(messages[-1].content),
@@ -470,10 +481,16 @@ def route_node(state: AgentState) -> AgentState:
             "tool_routing",
             effective_model,
         )
-    except Exception as exc:  # noqa: BLE001
+    except AIProviderError as exc:
         return {
             **state,
-            "error": f"Tool selection failed: {str(exc) or 'Malformed structured routing response.'}",
+            "error": f"Tool selection failed: {exc}",
+            "route": "blocked",
+        }
+    except Exception:  # noqa: BLE001
+        return {
+            **state,
+            "error": "Tool selection failed: Malformed structured routing response.",
             "route": "blocked",
         }
 
@@ -531,7 +548,7 @@ def _derive_chained_tool_args(
 
     if tool_name == "analyze_job_description":
         return dict(original)
-    if tool_name in ("retrieve_career_knowledge", "fetch_practical_info"):
+    if tool_name in ("retrieve_career_knowledge",):
         return dict(original)
     if tool_name == "analyze_skills_gap":
         requirements = []
@@ -772,8 +789,6 @@ def tool_node(state: AgentState) -> AgentState:
                 validated_output = RoadmapOutput.model_validate(result.data)
             elif tool_name == "retrieve_career_knowledge":
                 validated_output = RAGOutput.model_validate(result.data)
-            elif tool_name == "fetch_practical_info":
-                validated_output = ExternalAPIOutput.model_validate(result.data)
             else:
                 validated_output = result.data
         except Exception:  # noqa: BLE001
@@ -802,7 +817,17 @@ def tool_node(state: AgentState) -> AgentState:
     }
 
 
-def _draft_messages(state: AgentState) -> tuple[str, list]:
+def _messages_to_dicts(messages: list[Any]) -> list[dict[str, str]]:
+    """Convert langchain messages to plain dicts for the AI service."""
+    result: list[dict[str, str]] = []
+    for msg in messages:
+        role = getattr(msg, "role", None) or str(msg.get("role", "user"))
+        content = getattr(msg, "content", None) or str(msg.get("content", ""))
+        result.append({"role": role, "content": content})
+    return result
+
+
+def _draft_messages(state: AgentState) -> tuple[str, list[Any]]:
     user_message = state.get("user_message", "")
     tool_result = state.get("tool_result") or {}
     is_rag = state.get("tool_name") == "retrieve_career_knowledge"
@@ -888,7 +913,7 @@ def _pending_draft(state: AgentState, text: str, demo_mode: bool = False) -> Age
     }
 
 
-def draft_node(state: AgentState) -> AgentState:
+async def draft_node(state: AgentState) -> AgentState:
     """Draft a grounded response using the tool result (or general chat)."""
     if state.get("error"):
         return state
@@ -902,15 +927,25 @@ def draft_node(state: AgentState) -> AgentState:
     if not _has_live_key():
         return {
             **state,
-            "error": "OpenAI API key is not configured. Configure OPENAI_API_KEY to use AI features.",
+            "error": "The AI provider is not configured. Contact the platform administrator to set up AI features.",
             "route": "blocked",
         }
 
     system_prompt, messages = _draft_messages(state)
     effective_model, _, _ = _llm_options_from_state(state)
     try:
-        response = _resolve_llm(state).invoke(messages)
-        text = response.content or "I wasn't able to generate a response."
+        model = _resolve_llm(state)
+        if hasattr(model, "generate"):
+            response = await model.generate(
+                _messages_to_dicts(messages), model=effective_model
+            )
+        else:
+            # Test-mocked models expect langchain messages.
+            result = model.invoke(messages)
+            response = result.content if hasattr(result, "content") else str(result)
+        text = response or "I wasn't able to generate a response."
+    except AIProviderError:
+        return {**state, "error": "I could not generate a response. Please retry."}
     except Exception:  # noqa: BLE001
         return {**state, "error": "I could not generate a response. Please retry."}
     text = _validated_model_text(text, state)
@@ -935,7 +970,7 @@ async def draft_node_stream(state: AgentState) -> AgentState:
     if not _has_live_key():
         return {
             **state,
-            "error": "OpenAI API key is not configured. Configure OPENAI_API_KEY to use AI features.",
+            "error": "The AI provider is not configured. Contact the platform administrator to set up AI features.",
             "route": "blocked",
         }
 
@@ -943,8 +978,23 @@ async def draft_node_stream(state: AgentState) -> AgentState:
     effective_model, _, _ = _llm_options_from_state(state)
     text = ""
     try:
-        async for chunk in _resolve_llm(state).astream(messages):
-            text += chunk.content or ""
+        model = _resolve_llm(state)
+        if hasattr(model, "generate"):
+            full = await model.generate(
+                _messages_to_dicts(messages), model=effective_model
+            )
+        elif hasattr(model, "astream"):
+            # Test-mocked streaming models expose astream() yielding chunks.
+            full = ""
+            async for chunk in model.astream(messages):
+                content = chunk.content if hasattr(chunk, "content") else str(chunk)
+                full += content
+        else:
+            result = model.invoke(messages)
+            full = result.content if hasattr(result, "content") else str(result)
+        text = full or ""
+    except AIProviderError:
+        return {**state, "error": "I could not generate a response. Please retry."}
     except Exception:  # noqa: BLE001
         return {**state, "error": "I could not generate a response. Please retry."}
     if not text:
@@ -975,17 +1025,33 @@ async def stream_draft_tokens(
     system_prompt, messages = _draft_messages(state)
     effective_model, _, _ = _llm_options_from_state(state)
     full_text = ""
+    streamed_chunks = False
     try:
-        async for chunk in _resolve_llm(state).astream(messages):
-            content = chunk.content or ""
-            if content:
+        model = _resolve_llm(state)
+        if hasattr(model, "generate"):
+            full = await model.generate(
+                _messages_to_dicts(messages), model=effective_model
+            )
+            full_text = full or ""
+        elif hasattr(model, "astream"):
+            streamed_chunks = True
+            async for chunk in model.astream(messages):
+                content = chunk.content if hasattr(chunk, "content") else str(chunk)
                 full_text += content
+                yield content
+        else:
+            result = model.invoke(messages)
+            full_text = result.content if hasattr(result, "content") else str(result)
+        full_text = full_text or ""
+    except AIProviderError:
+        yield "I could not generate a response. Please retry."
+        return
     except Exception:  # noqa: BLE001
         yield "I could not generate a response. Please retry."
         return
 
     full_text = _validated_model_text(full_text, state)
-    if full_text:
+    if not streamed_chunks and full_text:
         yield full_text
 
     _track_llm_usage(

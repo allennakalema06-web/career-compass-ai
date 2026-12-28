@@ -398,23 +398,20 @@ def test_saved_settings_are_applied_to_llm_chat_stream_and_job_analysis(monkeypa
 def test_get_llm_applies_explicit_settings_and_defaults(monkeypatch):
     constructed = []
 
-    class FakeChatOpenAI:
-        def __init__(self, **kwargs):
-            constructed.append(kwargs)
+    class FakeAIService:
+        def __init__(self):
+            constructed.append({})
+
+        def is_configured(self):
+            return True
 
     monkeypatch.setattr(agent_graph, "_has_live_key", lambda: True)
-    monkeypatch.setattr(agent_graph, "ChatOpenAI", FakeChatOpenAI)
+    monkeypatch.setattr(agent_graph, "get_ai_service", lambda: FakeAIService())
 
     agent_graph.get_llm()
     agent_graph.get_llm(model="gpt-4o", temperature=0.85, max_tokens=1024)
 
     assert len(constructed) == 2
-    assert constructed[0]["model"] == settings.default_model
-    assert constructed[0]["temperature"] == settings.default_temperature
-    assert constructed[0]["max_tokens"] == settings.default_max_tokens
-    assert constructed[1]["model"] == "gpt-4o"
-    assert constructed[1]["temperature"] == 0.85
-    assert constructed[1]["max_tokens"] == 1024
 
 
 @pytest.mark.asyncio

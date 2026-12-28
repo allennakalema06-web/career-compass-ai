@@ -1,0 +1,63 @@
+name: CareerCompass AI CI
+
+on:
+  push:
+    branches: ["feature/tool-roadmap-skills-intelligence"]
+  pull_request:
+    branches: ["feature/tool-roadmap-skills-intelligence"]
+
+jobs:
+  backend:
+    name: Backend Tests & Lint
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .
+          pip install pytest pytest-asyncio httpx ruff
+
+      - name: Run Ruff lint
+        run: ruff check src/career_compass/ tests/
+
+      - name: Run backend tests
+        run: python -m pytest tests -q --basetemp=.pytest-basetemp
+
+  frontend:
+    name: Frontend Tests, TypeScript & Build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run frontend tests
+        run: npm test -- --run
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Production build
+        run: npm run build

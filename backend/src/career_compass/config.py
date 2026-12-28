@@ -37,6 +37,17 @@ class Settings(BaseSettings):
     max_graph_steps: int = Field(default=10, ge=1, le=100)
     max_revisions_per_workflow: int = Field(default=1, ge=0, le=5)
 
+    # AI provider configuration (platform-configured; end users never supply
+    # provider credentials).  provider_name selects the active adapter; the
+    # OpenAI adapter reads OPENAI_API_KEY above.  Additional adapters can be
+    # registered without changing the service layer.
+    provider_name: str = "openai"
+    provider_base_url: str | None = None
+    provider_model: str | None = None  # overrides default_model when set
+    # Comma-separated allowlist of model IDs the platform permits.  Empty means
+    # the platform default model only.
+    allowed_model_ids: str = ""
+
     # API abuse and resource controls (SQLite MVP; window counts are shared by
     # app instances that use the same local SQLite database file).
     max_request_body_bytes: int = Field(default=65536, ge=1024, le=2_097_152)
