@@ -734,7 +734,6 @@ def test_provenance_is_single_use_and_bound_to_identity(monkeypatch, tmp_path):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
-    from career_compass.db.models import Base
     from career_compass.tools import provenance
 
     engine = create_engine(f"sqlite:///{tmp_path / 'provenance.sqlite3'}")
@@ -778,7 +777,6 @@ def test_expired_provenance_is_rejected(monkeypatch, tmp_path):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
-    from career_compass.db.models import Base
     from career_compass.tools import provenance
 
     engine = create_engine(f"sqlite:///{tmp_path / 'provenance-expired.sqlite3'}")
@@ -802,7 +800,6 @@ def test_provenance_survives_session_replacement(monkeypatch, tmp_path):
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
-    from career_compass.db.models import Base
     from career_compass.tools import provenance
 
     engine = create_engine(f"sqlite:///{tmp_path / 'provenance-restart.sqlite3'}")
@@ -831,7 +828,6 @@ def test_concurrent_provenance_consumption_has_one_winner(monkeypatch, tmp_path)
     from sqlalchemy import create_engine
     from sqlalchemy.orm import sessionmaker
 
-    from career_compass.db.models import Base
     from career_compass.tools import provenance
 
     engine = create_engine(

@@ -8,6 +8,8 @@ occupational data in each test.
 
 from __future__ import annotations
 
+from sqlalchemy import text
+
 from career_compass.config import settings
 from career_compass.db.session import engine_for_path
 from career_compass.tools.skills_gap import (
@@ -15,7 +17,6 @@ from career_compass.tools.skills_gap import (
     _normalize_skill,
     _skill_matches_keywords,
 )
-from sqlalchemy import text
 
 TOOL = SkillsGapTool()
 

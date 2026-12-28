@@ -2,9 +2,9 @@ name: CareerCompass AI CI
 
 on:
   push:
-    branches: ["feature/tool-roadmap-skills-intelligence"]
+    branches: ["feature/provider-independent-production-hardening"]
   pull_request:
-    branches: ["feature/tool-roadmap-skills-intelligence"]
+    branches: ["feature/provider-independent-production-hardening"]
 
 jobs:
   backend:

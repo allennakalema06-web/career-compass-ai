@@ -50,10 +50,10 @@ class AIService:
             return
         provider_cls = get_provider_class(name)
         if provider_cls is None:
-            logger.warning(
-                "Unknown AI provider %r; falling back to openai.", name
+            raise AIProviderError(
+                f"AI provider {name!r} is not configured. Register a provider adapter "
+                "or set PROVIDER_NAME to a known provider (openai, anthropic, gemini)."
             )
-            provider_cls = get_provider_class("openai")
         self._provider = provider_cls()
         self._provider_name = name
 

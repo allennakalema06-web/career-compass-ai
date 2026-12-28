@@ -1,0 +1,16 @@
+# CareerCompass AI backend production dependencies (Vercel / deployment).
+# Kept in sync with backend/pyproject.toml.
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+langchain>=0.3.0
+langchain-core>=0.3.0
+langchain-openai>=0.2.0
+langgraph>=0.2.0
+openai>=1.40.0
+sqlalchemy>=2.0.0
+psycopg[binary]>=2.9.0
+langgraph-checkpoint-postgres>=0.1.0
+pydantic>=2.7.0
+pydantic-settings>=2.2.0
+python-dotenv>=1.0.0
+tiktoken>=0.7.0

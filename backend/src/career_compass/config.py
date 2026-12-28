@@ -29,6 +29,8 @@ class Settings(BaseSettings):
 
     # LLM
     openai_api_key: str = ""
+    anthropic_api_key: str = ""
+    gemini_api_key: str = ""
     default_model: str = "gpt-4o-mini"
     default_temperature: float = 0.2
     default_max_tokens: int = Field(default=2500, ge=1, le=8192)

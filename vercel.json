@@ -1,18 +1,14 @@
 {
   "version": 2,
-  "buildCommand": "cd frontend && npm ci && npm run build",
-  "outputDirectory": "frontend/dist",
-  "devCommand": "cd frontend && npm run dev",
-  "installCommand": "cd frontend && npm ci",
-  "framework": "vite",
-  "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+  "builds": [
+    { "src": "frontend/package.json", "use": "@vercel/static-build", "config": { "distDir": "frontend/dist" } },
+    { "src": "api/index.py", "use": "@vercel/python" }
+  ],
+  "routes": [
+    { "src": "/api/(.*)", "dest": "/api/index.py" },
+    { "src": "/(.*)", "dest": "/frontend/dist/index.html" }
   ],
   "env": {
-    "VITE_API_BASE": {
-      "description": "Production CareerCompass AI backend URL (no trailing path). e.g. https://api.careercompass.example.com. Required for production; defaults to http://localhost:8001 in development.",
-      "type": "String",
-      "required": false
-    }
+    "VITE_API_BASE": ""
   }
 }
