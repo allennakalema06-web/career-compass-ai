@@ -9,6 +9,7 @@ and an interrupt for human-in-the-loop approval before any output is finalised.
 
 import inspect
 import json
+import logging
 import re
 import threading
 from collections.abc import AsyncGenerator
@@ -37,6 +38,8 @@ from career_compass.tracking.cost_tracker import (
     count_tokens,
     log_token_usage,
 )
+
+logger = logging.getLogger(__name__)
 
 _TOOL_EXECUTION_SLOTS = threading.BoundedSemaphore(settings.max_concurrent_tool_executions)
 _ROUTE_TO_TOOL = {
@@ -744,7 +747,12 @@ def tool_node(state: AgentState) -> AgentState:
                     result = tool.run(validated_args, conversation_id=conversation_id)
             else:
                 result = tool.run(validated_args, conversation_id=conversation_id)
-        except Exception:  # noqa: BLE001
+        except Exception:
+            # Log the real exception for debugging (never returned to the user).
+            logger.exception(
+                "Career tool %s raised an unexpected exception",
+                tool_name,
+            )
             result = None
             result_error = "The career tool could not complete this request."
         finally:

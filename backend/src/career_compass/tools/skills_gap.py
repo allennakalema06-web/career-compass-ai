@@ -292,11 +292,23 @@ class SkillsGapTool(CareerTool):
         limitations: list[str] = []
 
         # Load role competencies from structured knowledge tables (evidence-driven).
+        # If the occupational database is not yet populated (empty/missing tables),
+        # treat it as "no framework available" rather than crashing.  We never
+        # invent competencies or pretend to have authoritative occupational evidence.
+        framework: list[dict[str, Any]] = []
+        db_framework_error: str | None = None
         db = SessionLocal()
         try:
             framework = _role_competencies(db, role, parsed.target_sector)
+        except Exception as exc:  # noqa: BLE001
+            db_framework_error = str(exc)
         finally:
             db.close()
+        if db_framework_error:
+            limitations.append(
+                "Occupational knowledge database is not available; role-specific "
+                "competencies could not be loaded."
+            )
 
         existing: list[SkillEntry] = []
         moderate: list[SkillEntry] = []

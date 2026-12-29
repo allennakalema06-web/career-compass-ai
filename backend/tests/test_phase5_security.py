@@ -255,6 +255,7 @@ def test_cors_allows_only_configured_methods(monkeypatch, tmp_path):
 def test_api_docs_disabled_in_production(monkeypatch, tmp_path):
     """Interactive API documentation is disabled when APP_ENV=production."""
     monkeypatch.setattr(main.settings, "app_env", "production")
+    monkeypatch.setattr(main.settings, "openai_api_key", "sk-test-key")
     monkeypatch.setattr(main.settings, "trusted_hosts", "testserver,example.com")
     app = main.create_app()
     with TestClient(app, raise_server_exceptions=False) as test_client:
