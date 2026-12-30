@@ -170,7 +170,8 @@ def test_mocked_job_analysis_rejects_fabricated_requirements(monkeypatch):
             )
 
     monkeypatch.setattr(job_analysis, "_has_live_key", lambda: True)
-    monkeypatch.setattr(job_analysis, "ChatOpenAI", lambda **kwargs: HallucinatingModel())
+    import langchain_openai
+    monkeypatch.setattr(langchain_openai, "ChatOpenAI", lambda **kwargs: HallucinatingModel())
 
     result = JobAnalysisTool().run({"job_description": advert})
     blob = str(result.data).lower()
@@ -267,7 +268,8 @@ def test_mocked_job_analysis_fabricates_no_transferability_suitability_or_prepar
             )
 
     monkeypatch.setattr(job_analysis, "_has_live_key", lambda: True)
-    monkeypatch.setattr(job_analysis, "ChatOpenAI", lambda **kwargs: FabricatingModel())
+    import langchain_openai
+    monkeypatch.setattr(langchain_openai, "ChatOpenAI", lambda **kwargs: FabricatingModel())
 
     result = JobAnalysisTool().run(
         {

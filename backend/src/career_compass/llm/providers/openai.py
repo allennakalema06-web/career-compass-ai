@@ -10,7 +10,6 @@ from __future__ import annotations
 from typing import Any
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 
 from career_compass.config import settings
 from career_compass.llm.providers.base import AIProvider, AIProviderError
@@ -34,7 +33,11 @@ class OpenAIProvider(AIProvider):
             return settings.provider_model
         return settings.default_model
 
-    def _build_client(self, model: str, temperature: float | None, max_tokens: int | None) -> ChatOpenAI:
+    def _build_client(self, model: str, temperature: float | None, max_tokens: int | None) -> Any:
+        # Import langchain_openai lazily: it is a medium-sized dependency that is
+        # only needed when the OpenAI provider is actually used for generation.
+        from langchain_openai import ChatOpenAI
+
         kwargs: dict[str, Any] = {
             "api_key": self._api_key or None,
             "model": model,

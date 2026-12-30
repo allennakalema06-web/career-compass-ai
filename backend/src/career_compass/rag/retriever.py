@@ -26,9 +26,6 @@ import re
 from pathlib import Path
 from typing import Any
 
-import chromadb
-from chromadb.config import Settings as ChromaSettings
-from langchain_chroma import Chroma
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 
@@ -406,15 +403,18 @@ class CareerRetriever:
         persist_dir: Path | None = None,
         embeddings: Embeddings | None = None,
     ):
+        # ChromaDB is a heavyweight optional dependency (used only by the RAG
+        # retriever).  It is imported lazily in get_store() so that the
+        # Vercel serverless function bundle does not have to carry ChromaDB /
+        # sentence-transformers / PyTorch unless RAG ingestion is actually
+        # performed.  See requirements.txt / pyproject.toml for the optional
+        # ``ingestion`` dependency group.
         self.knowledge_dir = knowledge_dir or settings.base_dir / "data" / "knowledge_base"
         self.persist_dir = persist_dir or settings.base_dir / "data" / "vector_store"
         self.persist_dir.mkdir(parents=True, exist_ok=True)
         self.embeddings = embeddings or LocalEmbeddings()
-        self._client = chromadb.PersistentClient(
-            path=str(self.persist_dir),
-            settings=ChromaSettings(anonymized_telemetry=False, is_persistent=True),
-        )
-        self._store: Chroma | None = None
+        self._client: Any = None  # Created lazily in get_store()
+        self._store: Any = None
         self._manifest_path = self.persist_dir / "ingestion_manifest.json"
         self._keyword_index = KeywordIndex()
         self._keyword_built = False
@@ -422,8 +422,17 @@ class CareerRetriever:
     # ------------------------------------------------------------------
     # Store access
     # ------------------------------------------------------------------
-    def get_store(self) -> Chroma:
+    def get_store(self) -> Any:
         if self._store is None:
+            import chromadb
+            from chromadb.config import Settings as ChromaSettings
+            from langchain_chroma import Chroma
+
+            if self._client is None:
+                self._client = chromadb.PersistentClient(
+                    path=str(self.persist_dir),
+                    settings=ChromaSettings(anonymized_telemetry=False, is_persistent=True),
+                )
             self._store = Chroma(
                 client=self._client,
                 collection_name=self.COLLECTION_NAME,
@@ -537,6 +546,7 @@ class CareerRetriever:
         new_chunks: list[Document] = []
         new_ids: list[str] = []
         seen_hashes: set[str] = set()  # near-duplicate detection within batch
+        from langchain_core.documents import Document
         for name, path, file_hash in to_ingest:
             source_meta = _source_metadata(name)
             text = path.read_text(encoding="utf-8")

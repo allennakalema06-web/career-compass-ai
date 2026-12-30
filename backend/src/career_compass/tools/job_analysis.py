@@ -8,7 +8,6 @@ import re
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
-from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, ConfigDict, Field
 
 from career_compass.config import settings
@@ -210,6 +209,11 @@ class JobAnalysisTool(CareerTool):
                 else int(cfg["max_tokens"])
             )
             try:
+                # Import langchain_openai lazily so that the Vercel serverless
+                # function bundle does not carry it unless job analysis is
+                # actually invoked at runtime.
+                from langchain_openai import ChatOpenAI
+
                 model = ChatOpenAI(
                     api_key=settings.openai_api_key,
                     model=model_name,

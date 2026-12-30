@@ -115,9 +115,9 @@ def test_openai_generate_uses_base_url(monkeypatch):
 
             return FakeResponse()
 
-    import career_compass.llm.providers.openai as openai_mod
+    import langchain_openai
 
-    monkeypatch.setattr(openai_mod, "ChatOpenAI", FakeClient)
+    monkeypatch.setattr(langchain_openai, "ChatOpenAI", FakeClient)
 
     provider = OpenAIProvider()
     import asyncio

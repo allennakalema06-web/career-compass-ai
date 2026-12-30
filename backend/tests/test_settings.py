@@ -310,7 +310,8 @@ def test_saved_settings_are_applied_to_llm_chat_stream_and_job_analysis(monkeypa
             }
 
     monkeypatch.setattr(job_analysis_module, "_has_live_key", lambda: True)
-    monkeypatch.setattr(job_analysis_module, "ChatOpenAI", FakeToolLLM)
+    import langchain_openai
+    monkeypatch.setattr(langchain_openai, "ChatOpenAI", FakeToolLLM)
 
     app, _, engine, _ = _setup_app(monkeypatch, tmp_path, llm_calls=llm_calls)
     try:
